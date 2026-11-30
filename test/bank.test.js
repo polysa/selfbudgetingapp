@@ -47,7 +47,7 @@ after(async () => {
 });
 
 async function reset() {
-  await ctx.pool.query('TRUNCATE sessions, audit_log, bank_transactions, accounts, bank_connections, users, households CASCADE');
+  await ctx.pool.query('TRUNCATE sessions, audit_log, bank_transactions, accounts, bank_connections, category_rules, categories, users, households CASCADE');
   mock.state.requests.length = 0;
   mock.state.failNext = null;
   mock.state.pageSize = 2;
@@ -463,4 +463,21 @@ test('a second bank can be offered, connected on its own, and leaves the first o
     delete ctx.config.banks;
     Object.assign(ctx.config, { bankName: saved.bankName });
   }
+});
+
+test('a sync puts new lines into the category their saved rule says', async () => {
+  await connect();
+  const conn = (await ctx.pool.query('SELECT * FROM bank_connections')).rows[0];
+  const hh = conn.household_id;
+  const { ensureCategories } = await import('../src/categories.js');
+  await ensureCategories(ctx.pool, hh);
+  const groceries = (await ctx.pool.query("SELECT id FROM categories WHERE household_id = $1 AND name = 'Groceries'", [hh])).rows[0].id;
+  await ctx.pool.query("INSERT INTO category_rules (household_id, pattern, category_id) VALUES ($1, 'bakery', $2)", [hh, groceries]);
+
+  mock.state.transactions['uid-personal'].push(tx('P9', isoDay(0), '8.80', 'DBIT', 'Bakery', 'Bakery'));
+  await syncConnection({ pool: ctx.pool, client, connection: conn });
+  const row = (await ctx.pool.query("SELECT category_id, categorised_by FROM bank_transactions WHERE external_id = 'P9' OR external_id LIKE 'P9%'")).rows[0];
+  assert.equal(String(row.category_id), String(groceries));
+  assert.equal(row.categorised_by, 'rule');
+  assert.equal(await count('SELECT count(*)::int n FROM bank_transactions WHERE category_id IS NULL'), 6, 'the older lines are still waiting');
 });

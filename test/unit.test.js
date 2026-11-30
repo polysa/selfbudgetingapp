@@ -71,7 +71,7 @@ test('migrations apply once and can be re-run safely', async () => {
   const pool = await freshDb();
   assert.deepEqual(await migrate(pool), []);
   const { rows } = await pool.query('SELECT name FROM schema_migrations');
-  assert.deepEqual(rows.map((r) => r.name), ['001_foundation.sql', '002_bank.sql']);
+  assert.deepEqual(rows.map((r) => r.name), ['001_foundation.sql', '002_bank.sql', '003_categories.sql']);
   await pool.end();
 });
 

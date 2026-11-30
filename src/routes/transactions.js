@@ -1,0 +1,162 @@
+import {
+  addCategory,
+  categoriseTransaction,
+  CategoryError,
+  deleteRule,
+  ensureCategories,
+  listCategories,
+  listRules,
+} from '../categories.js';
+import { audit } from '../households.js';
+import { categoriesPage, rulesPage, transactionsPage } from '../views/transactions.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAGE_SIZE = 50;
+
+// Only ever go back to this app's own transactions list.
+const safeBack = (value) => (typeof value === 'string' && /^\/transactions(\?[A-Za-z0-9=&_%.-]{0,200})?$/.test(value) ? value : '/transactions');
+
+export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
+  const forbidden = (reply) => reply.code(403).type('text/plain').send('Forbidden');
+
+  const signedIn = (request, reply) => {
+    const s = request.sess;
+    if (!s) return void reply.redirect('/login');
+    if (s.pending_2fa) return void reply.redirect(s.totp_enabled ? '/2fa' : '/2fa/setup');
+    return s;
+  };
+
+  app.get('/transactions', async (request, reply) => {
+    const s = signedIn(request, reply);
+    if (!s) return;
+    const q = request.query ?? {};
+    const filters = {
+      show: q.show === 'all' ? 'all' : 'todo',
+      month: /^\d{4}-\d{2}$/.test(q.month ?? '') ? q.month : '',
+      account: UUID.test(q.account ?? '') ? q.account : '',
+    };
+    const pageNo = Math.min(Math.max(Number.parseInt(q.page, 10) || 1, 1), 1000);
+
+    await ensureCategories(pool, s.household_id);
+    const where = ['t.household_id = $1'];
+    const params = [s.household_id];
+    if (filters.show === 'todo') where.push('t.category_id IS NULL');
+    if (filters.month) {
+      params.push(filters.month);
+      where.push(`to_char(t.booking_date, 'YYYY-MM') = $${params.length}`);
+    }
+    if (filters.account) {
+      params.push(filters.account);
+      where.push(`t.account_id = $${params.length}`);
+    }
+    params.push(PAGE_SIZE + 1, (pageNo - 1) * PAGE_SIZE);
+    const { rows } = await pool.query(
+      `SELECT t.*, a.name AS account_name
+         FROM bank_transactions t JOIN accounts a ON a.id = t.account_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY t.booking_date DESC, t.id DESC
+        LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
+    );
+    const hasMore = rows.length > PAGE_SIZE;
+    const [categories, accounts, months, todo] = await Promise.all([
+      listCategories(pool, s.household_id),
+      pool.query('SELECT id, name FROM accounts WHERE household_id = $1 ORDER BY created_at', [s.household_id]).then((r) => r.rows),
+      pool
+        .query("SELECT DISTINCT to_char(booking_date, 'YYYY-MM') AS m FROM bank_transactions WHERE household_id = $1 ORDER BY m DESC LIMIT 24", [s.household_id])
+        .then((r) => r.rows.map((x) => x.m)),
+      pool.query('SELECT count(*)::int AS n FROM bank_transactions WHERE household_id = $1 AND category_id IS NULL', [s.household_id]).then((r) => r.rows[0].n),
+    ]);
+
+    const here = new URLSearchParams(Object.entries({ ...filters, ...(pageNo > 1 ? { page: pageNo } : {}) }).filter(([k, v]) => v !== '' && !(k === 'show' && v === 'todo')));
+    return render(reply, request, {
+      title: 'Transactions',
+      body: transactionsPage({
+        csrf: s.csrf_token,
+        rows: rows.slice(0, PAGE_SIZE),
+        categories,
+        accounts,
+        months,
+        filters,
+        todoCount: todo,
+        saved: q.saved === '1',
+        others: Math.min(Number.parseInt(q.others, 10) || 0, 100000),
+        page: pageNo,
+        hasMore,
+        back: here.toString() ? `/transactions?${here}` : '/transactions',
+      }),
+    });
+  });
+
+  app.post('/transactions/:id/category', async (request, reply) => {
+    const s = signedIn(request, reply);
+    if (!s) return;
+    if (!csrfOk(request)) return forbidden(reply);
+    const result = await categoriseTransaction(pool, s.household_id, {
+      txId: request.params.id,
+      categoryId: request.body?.category_id ?? '',
+      makeRule: request.body?.make_rule === '1',
+      userId: s.user_id,
+    });
+    if (!result) return reply.code(404).type('text/plain').send('Not found');
+    await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'transaction_categorised', detail: `tx=${request.params.id}`, ip: request.ip });
+    const back = safeBack(request.body?.back);
+    const sep = back.includes('?') ? '&' : '?';
+    return reply.redirect(`${back}${sep}saved=1&others=${result.others}#top`);
+  });
+
+  app.get('/categories', async (request, reply) => {
+    const s = signedIn(request, reply);
+    if (!s) return;
+    await ensureCategories(pool, s.household_id);
+    return render(reply, request, {
+      title: 'Categories',
+      body: categoriesPage({
+        csrf: s.csrf_token,
+        isOwner: s.role === 'owner',
+        categories: await listCategories(pool, s.household_id),
+        added: request.query?.added === '1',
+      }),
+    });
+  });
+
+  app.post('/categories', async (request, reply) => {
+    const s = signedIn(request, reply);
+    if (!s) return;
+    if (!csrfOk(request) || s.role !== 'owner') return forbidden(reply);
+    try {
+      await addCategory(pool, s.household_id, request.body ?? {});
+      return reply.redirect('/categories?added=1');
+    } catch (err) {
+      if (!(err instanceof CategoryError)) throw err;
+      return render(reply, request, {
+        title: 'Categories',
+        code: 422,
+        body: categoriesPage({
+          csrf: s.csrf_token,
+          isOwner: true,
+          categories: await listCategories(pool, s.household_id),
+          error: err.message,
+        }),
+      });
+    }
+  });
+
+  app.get('/rules', async (request, reply) => {
+    const s = signedIn(request, reply);
+    if (!s) return;
+    return render(reply, request, {
+      title: 'Rules',
+      body: rulesPage({ csrf: s.csrf_token, rules: await listRules(pool, s.household_id), deleted: request.query?.deleted === '1' }),
+    });
+  });
+
+  app.post('/rules/:id/delete', async (request, reply) => {
+    const s = signedIn(request, reply);
+    if (!s) return;
+    if (!csrfOk(request)) return forbidden(reply);
+    if (!(await deleteRule(pool, s.household_id, request.params.id))) return reply.code(404).type('text/plain').send('Not found');
+    await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'rule_deleted', detail: `rule=${request.params.id}`, ip: request.ip });
+    return reply.redirect('/rules?deleted=1');
+  });
+}

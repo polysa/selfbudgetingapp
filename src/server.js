@@ -18,6 +18,7 @@ import { audit, listMembers } from './households.js';
 import { page } from './views/layout.js';
 import { codePage, homePage, loginPage, notFoundPage, privacyPage, setupPage, termsPage } from './views/pages.js';
 import { registerBankRoutes } from './routes/bank.js';
+import { registerTransactionRoutes } from './routes/transactions.js';
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MAX_FAILURES = 5;
@@ -319,6 +320,7 @@ export async function buildApp({ config, pool, logger = false, bankClient = null
   });
 
   registerBankRoutes({ app, pool, config, bank: bankClient, render, csrfOk });
+  registerTransactionRoutes({ app, pool, render, csrfOk });
 
   app.setNotFoundHandler((request, reply) => render(reply, request, { title: 'Not found', code: 404, body: notFoundPage() }));
 

@@ -1,6 +1,7 @@
 import { BankApiError } from './client.js';
 import { assignExternalIds, normalizeTransaction } from './normalize.js';
 import { audit } from '../households.js';
+import { applyRules } from '../categories.js';
 
 const OVERLAP_DAYS = 7; // refetch a week each time, in case the bank books late
 const INITIAL_DAYS = [730, 90]; // first sync: as far back as the bank allows, else 90 days
@@ -87,6 +88,12 @@ export async function syncConnection({ pool, client, connection, today = new Dat
       } catch (err) {
         log(`balance fetch failed for account ${account.id}: ${err.message}`);
       }
+    }
+    // New lines get their category from the saved rules. A failure here must not fail the sync.
+    try {
+      await applyRules(pool, connection.household_id);
+    } catch (err) {
+      log(`applying category rules failed: ${err.message}`);
     }
     return await finish('active', null);
   } catch (err) {

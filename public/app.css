@@ -71,3 +71,18 @@ a.button {
   text-decoration: none;
   font-weight: 600;
 }
+
+.filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin: 12px 0; }
+.filters label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.tx { margin: 10px 0; padding: 12px 14px; }
+.tx-top { display: flex; justify-content: space-between; gap: 12px; font-size: 0.9rem; }
+.tx-what { font-weight: 600; margin-top: 4px; word-break: break-word; }
+.tx-desc { font-size: 0.85rem; word-break: break-word; }
+.tx-set { display: flex; gap: 8px; margin-top: 10px; }
+.tx-set select { flex: 1; min-width: 0; }
+.tx .out { color: var(--bad); }
+.tx .in { color: #1b5e34; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 0.85rem; margin-top: 8px; color: var(--muted); }
+.check input { margin-top: 3px; }
+.tx-by { margin: 6px 0 0; font-size: 0.8rem; }
+a.button.secondary { background: #fff; color: var(--brand); border: 1px solid var(--brand); }

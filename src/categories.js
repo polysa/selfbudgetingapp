@@ -1,0 +1,178 @@
+// Categories and auto-categorise rules. Every function is limited to one household.
+
+// The starting list, taken from the household budget sheet. kind: expense | income | transfer | ignore.
+// "ignore" lines never count in the household budget (business costs, the Terrea koutes, and so on).
+export const DEFAULT_CATEGORIES = [
+  ['Income', 'Salary', 'income'],
+  ['Income', 'Studio income', 'income'],
+  ['Income', 'Other income', 'income'],
+  ['Fixed', 'Kia loan', 'expense'],
+  ['Fixed', 'Koinoxrista', 'expense'],
+  ['Fixed', 'Lolitakia', 'expense'],
+  ['Fixed', 'Lavinia swim lessons', 'expense'],
+  ['Fixed', 'Phone and internet', 'expense'],
+  ['Fixed', 'Subscriptions', 'expense'],
+  ['Insurance', 'Insurance and pension', 'expense'],
+  ['Savings', 'Savings and ETF', 'expense'],
+  ['Bills', 'Electricity', 'expense'],
+  ['Bills', 'Water', 'expense'],
+  ['Bills', 'Waste and municipality', 'expense'],
+  ['Everyday', 'Groceries', 'expense'],
+  ['Everyday', 'Fuel', 'expense'],
+  ['Everyday', 'Eating out', 'expense'],
+  ['Everyday', 'Kids', 'expense'],
+  ['Everyday', 'Health', 'expense'],
+  ['Everyday', 'Home and repairs', 'expense'],
+  ['Everyday', 'Car', 'expense'],
+  ['Everyday', 'Gifts and events', 'expense'],
+  ['Everyday', 'Travel', 'expense'],
+  ['Everyday', 'Clothes and beauty', 'expense'],
+  ['Everyday', 'Other', 'expense'],
+  ['Money moves', 'Between own accounts', 'transfer'],
+  ['Money moves', 'Credit card payment', 'transfer'],
+  ['Not household', 'Business and other households', 'ignore'],
+];
+
+export const KINDS = ['expense', 'income', 'transfer', 'ignore'];
+const MIN_PATTERN = 3;
+const MAX_PATTERN = 80;
+
+// Creates the starting list the first time a household needs it.
+export async function ensureCategories(pool, householdId) {
+  const { rows } = await pool.query('SELECT count(*)::int AS n FROM categories WHERE household_id = $1', [householdId]);
+  if (rows[0].n > 0) return;
+  for (const [i, [grp, name, kind]] of DEFAULT_CATEGORIES.entries()) {
+    await pool.query(
+      `INSERT INTO categories (household_id, grp, name, kind, sort) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (household_id, name) DO NOTHING`,
+      [householdId, grp, name, kind, i],
+    );
+  }
+}
+
+export async function listCategories(pool, householdId, { includeArchived = false } = {}) {
+  const { rows } = await pool.query(
+    `SELECT c.*, (SELECT count(*)::int FROM bank_transactions t WHERE t.category_id = c.id AND t.household_id = c.household_id) AS uses
+       FROM categories c
+      WHERE c.household_id = $1 ${includeArchived ? '' : 'AND NOT c.archived'}
+      ORDER BY c.sort, c.id`,
+    [householdId],
+  );
+  return rows;
+}
+
+export async function addCategory(pool, householdId, { name, grp, kind }) {
+  const cleanName = String(name ?? '').trim().replace(/\s+/g, ' ');
+  const cleanGroup = String(grp ?? '').trim().replace(/\s+/g, ' ');
+  if (!cleanName || cleanName.length > 40) throw new CategoryError('Give the category a name of up to 40 characters.');
+  if (!cleanGroup || cleanGroup.length > 40) throw new CategoryError('Give the heading a name of up to 40 characters.');
+  if (!KINDS.includes(kind)) throw new CategoryError('Pick what kind of category this is.');
+  const { rows } = await pool.query('SELECT coalesce(max(sort), 0) + 1 AS next FROM categories WHERE household_id = $1', [householdId]);
+  try {
+    await pool.query('INSERT INTO categories (household_id, grp, name, kind, sort) VALUES ($1, $2, $3, $4, $5)', [
+      householdId,
+      cleanGroup,
+      cleanName,
+      kind,
+      rows[0].next,
+    ]);
+  } catch (err) {
+    if (err.code === '23505') throw new CategoryError('There is already a category with that name.');
+    throw err;
+  }
+}
+
+export class CategoryError extends Error {}
+
+// What to match on for "do the same for payments like this one".
+export function suggestPattern(tx) {
+  const counterparty = normalisePattern(tx.counterparty ?? '');
+  if (counterparty.length >= MIN_PATTERN) return counterparty;
+  // No counterparty: use the start of the description without reference numbers.
+  return normalisePattern(String(tx.description ?? '').replace(/[0-9#*/\\]+/g, ' ')).slice(0, 30).trim();
+}
+
+export function normalisePattern(text) {
+  return String(text ?? '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, MAX_PATTERN);
+}
+
+// Fills in the category of every still-uncategorised line that matches a rule.
+// Longer (more specific) patterns go first, so they win over short ones.
+export async function applyRules(pool, householdId) {
+  const { rows: rules } = await pool.query(
+    'SELECT pattern, category_id FROM category_rules WHERE household_id = $1 ORDER BY length(pattern) DESC, id',
+    [householdId],
+  );
+  let changed = 0;
+  for (const rule of rules) {
+    const res = await pool.query(
+      `UPDATE bank_transactions
+          SET category_id = $3, categorised_by = 'rule'
+        WHERE household_id = $1 AND category_id IS NULL
+          AND position($2 in lower(counterparty || ' ' || description)) > 0`,
+      [householdId, rule.pattern, rule.category_id],
+    );
+    changed += res.rowCount;
+  }
+  return changed;
+}
+
+async function ownCategory(pool, householdId, categoryId) {
+  if (!/^\d+$/.test(String(categoryId))) return null;
+  const { rows } = await pool.query('SELECT id FROM categories WHERE id = $1 AND household_id = $2', [categoryId, householdId]);
+  return rows[0] ?? null;
+}
+
+// Sets (or, with an empty category, clears) one line's category. Returns the line, or null if it is not yours.
+// With makeRule, payments like this one are categorised the same way from now on, and the ones already
+// waiting are filled in now. Returns how many other lines that touched.
+export async function categoriseTransaction(pool, householdId, { txId, categoryId, makeRule = false, userId = null }) {
+  if (!/^\d+$/.test(String(txId))) return null;
+  const { rows } = await pool.query('SELECT * FROM bank_transactions WHERE id = $1 AND household_id = $2', [txId, householdId]);
+  const line = rows[0];
+  if (!line) return null;
+
+  if (categoryId === '' || categoryId == null) {
+    await pool.query("UPDATE bank_transactions SET category_id = NULL, categorised_by = NULL WHERE id = $1 AND household_id = $2", [txId, householdId]);
+    return { line, others: 0 };
+  }
+  const category = await ownCategory(pool, householdId, categoryId);
+  if (!category) return null;
+
+  await pool.query(
+    "UPDATE bank_transactions SET category_id = $3, categorised_by = 'manual' WHERE id = $1 AND household_id = $2",
+    [txId, householdId, category.id],
+  );
+  let others = 0;
+  if (makeRule) {
+    const pattern = suggestPattern(line);
+    if (pattern.length >= MIN_PATTERN) {
+      await pool.query(
+        `INSERT INTO category_rules (household_id, pattern, category_id, created_by) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (household_id, pattern) DO UPDATE SET category_id = EXCLUDED.category_id`,
+        [householdId, pattern, category.id, userId],
+      );
+      others = await applyRules(pool, householdId);
+    }
+  }
+  return { line, others };
+}
+
+export async function listRules(pool, householdId) {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.pattern, c.name AS category,
+            (SELECT count(*)::int FROM bank_transactions t
+              WHERE t.household_id = r.household_id AND position(r.pattern in lower(t.counterparty || ' ' || t.description)) > 0) AS matches
+       FROM category_rules r JOIN categories c ON c.id = r.category_id
+      WHERE r.household_id = $1
+      ORDER BY c.sort, r.pattern`,
+    [householdId],
+  );
+  return rows;
+}
+
+export async function deleteRule(pool, householdId, ruleId) {
+  if (!/^\d+$/.test(String(ruleId))) return false;
+  const res = await pool.query('DELETE FROM category_rules WHERE id = $1 AND household_id = $2', [ruleId, householdId]);
+  return res.rowCount === 1;
+}

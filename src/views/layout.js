@@ -22,6 +22,7 @@ export function page({ title, appName, user, csrf, body }) {
     <a class="brand" href="/">${appName}</a>
     ${user
       ? html`<nav class="nav">
+          <a href="/transactions">Transactions</a>
           <a href="/bank">Bank</a>
           <form method="post" action="/logout" class="inline">
             <input type="hidden" name="_csrf" value="${csrf}">
