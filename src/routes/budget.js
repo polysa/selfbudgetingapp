@@ -1,4 +1,4 @@
-import { BudgetError, currentMonth, monthSummary, planEditor, savePlan, todayIso, validMonth } from '../budget.js';
+import { BudgetError, currentMonth, monthSummary, monthTrend, planEditor, savePlan, spendByDay, todayIso, validMonth } from '../budget.js';
 import { addCashEntry, CashError, deleteCashEntry, listCashEntries } from '../cash.js';
 import { ensureCategories, listCategories } from '../categories.js';
 import { audit } from '../households.js';
@@ -18,9 +18,19 @@ export function registerBudgetRoutes({ app, pool, render, csrfOk, now = () => ne
     if (!s) return;
     await ensureCategories(pool, s.household_id);
     const month = validMonth(request.query?.month) ?? currentMonth(now());
+    const today = todayIso(now());
+    const daysInMonth = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+    const upTo = today.slice(0, 7) === month ? Number(today.slice(8, 10)) : today.slice(0, 7) > month ? daysInMonth : 0;
     return render(reply, request, {
       title: 'Budget',
-      body: budgetPage({ summary: await monthSummary(pool, s.household_id, month), csrf: s.csrf_token, isOwner: s.role === 'owner' }),
+      body: budgetPage({
+        summary: await monthSummary(pool, s.household_id, month),
+        trend: await monthTrend(pool, s.household_id, month),
+        daily: await spendByDay(pool, s.household_id, month),
+        upTo,
+        csrf: s.csrf_token,
+        isOwner: s.role === 'owner',
+      }),
     });
   });
 

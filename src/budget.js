@@ -120,6 +120,37 @@ export async function monthSummary(pool, householdId, month) {
   };
 }
 
+// Income and spending for the `count` months ending at `month` (oldest first).
+export async function monthTrend(pool, householdId, month, count = 6) {
+  const { rows } = await pool.query(
+    `SELECT to_char(m, 'YYYY-MM') AS month,
+            coalesce(sum(CASE WHEN c.kind = 'income' THEN t.amount END), 0) AS income,
+            coalesce(sum(CASE WHEN c.kind = 'expense' THEN -t.amount END), 0) AS spend
+       FROM generate_series($2::date - (($3::int - 1) * interval '1 month'), $2::date, interval '1 month') m
+       LEFT JOIN bank_transactions t
+         ON t.household_id = $1 AND t.booking_date >= m AND t.booking_date < m + interval '1 month'
+       LEFT JOIN categories c ON c.id = t.category_id AND c.household_id = t.household_id AND c.kind IN ('income', 'expense')
+      GROUP BY m ORDER BY m`,
+    [householdId, `${month}-01`, count],
+  );
+  return rows.map((r) => ({ month: r.month, income: round2(Number(r.income)), spend: round2(Number(r.spend)) }));
+}
+
+// Spending per day of the month, as an array indexed by day number (1..31).
+export async function spendByDay(pool, householdId, month) {
+  const { rows } = await pool.query(
+    `SELECT extract(day FROM t.booking_date)::int AS d, sum(-t.amount) AS spend
+       FROM bank_transactions t JOIN categories c ON c.id = t.category_id AND c.household_id = t.household_id
+      WHERE t.household_id = $1 AND c.kind = 'expense'
+        AND t.booking_date >= $2::date AND t.booking_date < ($2::date + interval '1 month')
+      GROUP BY d`,
+    [householdId, `${month}-01`],
+  );
+  const daily = [];
+  for (const r of rows) daily[r.d] = round2(Number(r.spend));
+  return daily;
+}
+
 // Plan editor data: every income and expense category with its plan in effect, last month's actual, and a suggestion.
 export async function planEditor(pool, householdId, month) {
   const plan = await planFor(pool, householdId, month);

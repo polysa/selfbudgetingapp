@@ -1,5 +1,6 @@
 import { html } from './html.js';
 import { shiftMonth } from '../budget.js';
+import { bar, donut, groupSlots, paceChart, ring, trendChart } from './charts.js';
 
 const money = (n) => Number(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -24,13 +25,13 @@ const row = (item, month, isIncome) => {
     <span class="${over ? 'over-text' : ''}">${money(item.actual)}${item.hasPlan ? html` <span class="muted">of ${money(item.planned)}</span>` : ''}</span>
   </div>
   ${item.hasPlan && item.planned > 0
-    ? html`<progress class="${over ? 'over' : ''}" max="${item.planned}" value="${Math.min(Math.max(item.actual, 0), item.planned)}" aria-label="${item.name}"></progress>
-  <div class="muted brow-note">${isIncome ? (left > 0 ? `${money(left)} still to come` : 'received') : over ? `${money(-left)} over` : `${money(left)} left`}</div>`
+    ? html`${bar({ actual: Math.max(item.actual, 0), planned: item.planned, over })}
+  <div class="muted brow-note">${isIncome ? (left > 0 ? `${money(left)} still to come` : 'received') : over ? `▲ ${money(-left)} over` : `${money(left)} left`}</div>`
     : ''}
 </div>`;
 };
 
-export function budgetPage({ summary, csrf, isOwner }) {
+export function budgetPage({ summary, trend, daily, upTo, csrf, isOwner }) {
   const { month, totals, waiting } = summary;
   const nav = html`<div class="monthnav">
   <a class="button secondary" href="/budget?month=${shiftMonth(month, -1)}">‹ ${monthLabel(shiftMonth(month, -1)).split(' ')[0]}</a>
@@ -38,28 +39,68 @@ export function budgetPage({ summary, csrf, isOwner }) {
   <a class="button secondary" href="/budget?month=${shiftMonth(month, 1)}">${monthLabel(shiftMonth(month, 1)).split(' ')[0]} ›</a>
 </div>`;
   const hasData = summary.income.length + summary.expense.length > 0;
+  const slots = groupSlots(summary.expense.map((g) => g.name));
+  const slices = summary.expense.filter((g) => g.actual > 0).map((g) => ({ name: g.name, actual: g.actual, slot: slots.get(g.name) }));
+  const sliceTotal = slices.reduce((a, g) => a + g.actual, 0);
+  const days = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+  const paceNow = totals.plannedSpend > 0 && upTo > 0 ? (totals.plannedSpend * upTo) / days : 0;
+  const ahead = totals.actualSpend - paceNow;
+  const maxGroup = Math.max(...summary.expense.flatMap((g) => [g.actual, g.planned]), 1);
   return html`${nav}
 ${waiting.count > 0
   ? html`<p class="card warn"><a href="/transactions?month=${month}">${waiting.count} ${waiting.count === 1 ? 'payment' : 'payments'} from this month (${money(waiting.out)} out) not categorised yet</a>. They are not counted below.</p>`
   : ''}
-<section class="card totals">
-  <div><span class="muted">Income</span><strong>${money(totals.actualIncome)}</strong>${totals.plannedIncome > 0 ? html`<span class="muted">of ${money(totals.plannedIncome)}</span>` : ''}</div>
-  <div><span class="muted">Spent</span><strong>${money(totals.actualSpend)}</strong>${totals.plannedSpend > 0 ? html`<span class="muted">of ${money(totals.plannedSpend)}</span>` : ''}</div>
-  <div><span class="muted">Left so far</span><strong class="${totals.actualLeft < 0 ? 'over-text' : ''}">${money(totals.actualLeft)}</strong>${summary.hasAnyPlan ? html`<span class="muted">plan ${money(totals.plannedLeft)}</span>` : ''}</div>
+<section class="card hero">
+  ${ring({ spent: totals.actualSpend, planned: totals.plannedSpend })}
+  <div class="totals">
+    <div><span class="muted">Income</span><strong class="in">${money(totals.actualIncome)}</strong>${totals.plannedIncome > 0 ? html`<span class="muted">of ${money(totals.plannedIncome)}</span>` : ''}</div>
+    <div><span class="muted">Spent</span><strong>${money(totals.actualSpend)}</strong>${totals.plannedSpend > 0 ? html`<span class="muted">of ${money(totals.plannedSpend)}</span>` : ''}</div>
+    <div><span class="muted">Left so far</span><strong class="${totals.actualLeft < 0 ? 'over-text' : 'in'}">${money(totals.actualLeft)}</strong>${summary.hasAnyPlan ? html`<span class="muted">plan ${money(totals.plannedLeft)}</span>` : ''}</div>
+  </div>
 </section>
 ${!summary.hasAnyPlan
   ? html`<p class="card"><a href="/budget/plan?month=${month}">Set your monthly plan</a> to see planned against actual for each category.</p>`
   : ''}
 ${!hasData ? html`<section class="card"><p>Nothing in ${monthLabel(month)} yet. Categorise payments on the <a href="/transactions">Transactions</a> page, or add one with <a href="/cash">Add</a>.</p></section>` : ''}
-${summary.income.length
-  ? html`<h2>Income</h2>${summary.income.map((g) => html`<section class="card">${g.items.map((i) => row(i, month, true))}</section>`)}`
+${slices.length
+  ? html`<section class="card"><h2>Where the money went</h2>
+  <div class="donutwrap">
+    ${donut({ groups: slices, total: sliceTotal })}
+    <ul class="legend">${slices.map((g) => html`<li><span class="sw s${g.slot}"></span><span class="lname">${g.name}</span><span class="lval">${money(g.actual)}<span class="muted"> · ${Math.round((g.actual / sliceTotal) * 100)}%</span></span></li>`)}</ul>
+  </div></section>`
   : ''}
-${summary.expense.length ? html`<h2>Spending</h2>` : ''}
+${upTo > 0 && Object.keys(daily).length
+  ? html`<section class="card"><h2>Spending through the month</h2>
+  ${paceChart({ month, daily, upTo, planned: totals.plannedSpend })}
+  <p class="legendline"><span class="sw line"></span> Spent so far ${totals.plannedSpend > 0 ? html`<span class="sw plan"></span> Plan pace` : ''}</p>
+  ${paceNow > 0 ? html`<p class="${ahead > 0 ? 'over-text' : 'in'} pacenote">${ahead > 0 ? `▲ ${money(ahead)} ahead of plan pace` : `✓ ${money(-ahead)} under plan pace`}<span class="muted"> by day ${upTo}</span></p>` : ''}
+</section>`
+  : ''}
+${summary.expense.length && summary.hasAnyPlan
+  ? html`<section class="card"><h2>Plan against actual</h2>
+  ${summary.expense.map((g) => {
+    const over = g.planned > 0 && g.actual > g.planned;
+    return html`<div class="grow">
+    <div class="brow-top"><span><span class="sw s${slots.get(g.name)}"></span> ${g.name}</span><span class="${over ? 'over-text' : ''}">${money(g.actual)}<span class="muted"> of ${money(g.planned)}</span></span></div>
+    <svg class="gbar" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="${g.name}"><rect class="track" width="100" height="8" rx="2"/><rect class="fill s${slots.get(g.name)}" width="${Math.max(0, Math.min((g.actual / maxGroup) * 100, 100)).toFixed(2)}" height="4" rx="2"/><rect class="planmark" y="4.5" width="${Math.max(0, Math.min((g.planned / maxGroup) * 100, 100)).toFixed(2)}" height="3" rx="1.5"/><title>${g.name}: ${money(g.actual)} spent, ${money(g.planned)} planned</title></svg>
+  </div>`;
+  })}
+  <p class="legendline"><span class="sw solid"></span> Spent <span class="sw planbar"></span> Planned</p></section>`
+  : ''}
+${trend.some((t) => t.income > 0 || t.spend > 0)
+  ? html`<section class="card"><h2>Last 6 months</h2>
+  ${trendChart({ rows: trend, current: month })}
+  <p class="legendline"><span class="sw income"></span> Income <span class="sw spend"></span> Spending</p></section>`
+  : ''}
+${summary.income.length
+  ? html`<h2 class="sect">Income</h2>${summary.income.map((g) => html`<section class="card">${g.items.map((i) => row(i, month, true))}</section>`)}`
+  : ''}
+${summary.expense.length ? html`<h2 class="sect">Spending in detail</h2>` : ''}
 ${summary.expense.map(
-  (g) => html`<section class="card"><h3>${g.name}<span class="muted gtotal">${money(g.actual)}${g.planned > 0 ? ` of ${money(g.planned)}` : ''}</span></h3>${g.items.map((i) => row(i, month, false))}</section>`,
+  (g) => html`<section class="card"><h3><span class="sw s${slots.get(g.name)}"></span> ${g.name}<span class="muted gtotal">${money(g.actual)}${g.planned > 0 ? ` of ${money(g.planned)}` : ''}</span></h3>${g.items.map((i) => row(i, month, false))}</section>`,
 )}
 ${summary.leftOut.length
-  ? html`<h2>Left out of the budget</h2><section class="card"><ul>${summary.leftOut.map(
+  ? html`<h2 class="sect">Left out of the budget</h2><section class="card"><ul>${summary.leftOut.map(
       (o) => html`<li>${o.name} <span class="muted">· ${o.lines} ${o.lines === 1 ? 'line' : 'lines'}, net ${money(o.net)}${o.kind === 'transfer' ? ' (money moves between your own accounts)' : ''}</span></li>`,
     )}</ul></section>`
   : ''}

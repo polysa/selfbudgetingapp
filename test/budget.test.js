@@ -78,7 +78,10 @@ test('the month shows planned against actual, and leaves out transfers and not-h
   assert.equal(page.statusCode, 200);
   assert.match(page.body, /November 2026/);
   assert.match(page.body, /1 payment from this month \(35\.00 out\) not categorised yet/);
-  assert.match(page.body, /<progress/);
+  assert.match(page.body, /class="bar/);
+  assert.match(page.body, /class="donut"/);
+  assert.match(page.body, /<svg class="ring/);
+  assert.doesNotMatch(page.body, /style=|<script(?! src)/, 'no inline styles or scripts (the CSP forbids them)');
   const dec = await monthSummary(ctx.pool, hh, '2026-12');
   assert.equal(dec.totals.actualSpend, 999);
   assert.equal(dec.totals.plannedSpend, 700, 'the plan carries on into later months');
@@ -91,7 +94,7 @@ test('a refund reduces what was spent, and going over the plan is flagged', asyn
   let s = await monthSummary(ctx.pool, hh, '2026-11');
   assert.equal(s.expense.flatMap((g) => g.items).find((i) => i.name === 'Eating out').actual, 110);
   const page = await browser.get('/budget?month=2026-11');
-  assert.match(page.body, /<progress class="over"/);
+  assert.match(page.body, /class="bar over"/);
   assert.match(page.body, /10\.00 over/);
   s = await monthSummary(ctx.pool, hh, '2026-11');
   assert.equal(s.totals.actualLeft, -110);
