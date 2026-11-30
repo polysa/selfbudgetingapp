@@ -63,7 +63,7 @@ Good to know:
 - Only the last four digits of an account are stored, never full account numbers.
 - Disconnecting asks the bank to end the approval; saved transactions stay.
 - To offer more than one bank, add a `BANKS` line to `/etc/budget/env`, then `sudo systemctl restart budget`:
-  `BANKS=Bank of Cyprus:CY,Revolut:LT`. Each entry is the exact name from `bank-list`, a colon, and the country
+  `BANKS="Bank of Cyprus:CY,Revolut:LT"` (keep the quotes, the helper commands read this file as a shell script). Each entry is the exact name from `bank-list`, a colon, and the country
   code Enable Banking lists it under. Link each account in the Enable Banking portal first (restricted mode).
 - If the check says the bank name is not found, set `BANK_ASPSP_NAME` in `/etc/budget/env` to the exact
   name it lists, then `sudo systemctl restart budget`.
