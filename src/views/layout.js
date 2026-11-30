@@ -23,6 +23,7 @@ export function page({ title, appName, user, csrf, body }) {
     ${user
       ? html`<nav class="nav">
           <a href="/transactions">Transactions</a>
+          <a href="/transfers">Transfers</a>
           <a href="/categories">Categories</a>
           <a href="/bank">Bank</a>
           <form method="post" action="/logout" class="inline">

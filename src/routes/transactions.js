@@ -8,6 +8,7 @@ import {
   listRules,
 } from '../categories.js';
 import { audit } from '../households.js';
+import { countObviousTransfers } from '../transfers.js';
 import { categoriesPage, rulesPage, transactionsPage } from '../views/transactions.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -79,6 +80,7 @@ export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
         months,
         filters,
         todoCount: todo,
+        transferHint: await countObviousTransfers(pool, s.household_id),
         saved: q.saved === '1',
         others: Math.min(Number.parseInt(q.others, 10) || 0, 100000),
         page: pageNo,

@@ -28,10 +28,11 @@ const query = (filters, extra = {}) => {
   return s ? `?${s}` : '';
 };
 
-export function transactionsPage({ csrf, rows, categories, accounts, months, filters, todoCount, saved, others, page, hasMore, back }) {
+export function transactionsPage({ csrf, rows, categories, accounts, months, filters, todoCount, transferHint = 0, saved, others, page, hasMore, back }) {
   const groups = groupOf(categories);
   return html`<h1 id="top">Transactions</h1>
 ${saved ? html`<p class="ok" role="status">Saved.${others > 0 ? ` ${others} similar ${others === 1 ? 'payment was' : 'payments were'} categorised too.` : ''}</p>` : ''}
+${transferHint > 0 ? html`<p class="card"><a href="/transfers">${transferHint} possible ${transferHint === 1 ? 'transfer' : 'transfers'} between your own accounts to match</a></p>` : ''}
 <p class="muted">${todoCount === 0 ? 'Everything is categorised.' : `${todoCount} waiting for a category.`}</p>
 <form method="get" action="/transactions" class="filters">
   <label>Show
@@ -83,7 +84,7 @@ ${rows.map((t) => {
   ${page > 1 ? html`<a class="button secondary" href="/transactions${query(filters, { page: page - 1 })}">Newer</a>` : ''}
   ${hasMore ? html`<a class="button secondary" href="/transactions${query(filters, { page: page + 1 })}">Older</a>` : ''}
 </p>
-<p class="muted"><a href="/categories">Categories</a> · <a href="/rules">Rules</a></p>`;
+<p class="muted"><a href="/transfers">Transfers</a> · <a href="/categories">Categories</a> · <a href="/rules">Rules</a></p>`;
 }
 
 export function categoriesPage({ csrf, isOwner, categories, error, added }) {
