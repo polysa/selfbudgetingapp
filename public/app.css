@@ -61,3 +61,13 @@ button.danger:hover { background: #fdecea; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; }
 .row form { margin: 0; }
 form.account { border-top: 1px solid var(--line); padding-top: 12px; margin: 12px 0 0; }
+
+a.button {
+  display: inline-block;
+  padding: 0.6rem 1.1rem;
+  border-radius: 8px;
+  background: #1f6f5f;
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+}

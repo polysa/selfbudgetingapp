@@ -3,7 +3,7 @@ import { BankApiError } from '../bank/client.js';
 import { syncConnection } from '../bank/sync.js';
 import { banksOf } from '../config.js';
 import { audit } from '../households.js';
-import { bankPage } from '../views/bank.js';
+import { bankPage, bankRedirectPage } from '../views/bank.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KINDS = ['personal', 'joint', 'card', 'cash', 'other'];
@@ -74,7 +74,11 @@ export function registerBankRoutes({ app, pool, config, bank, render, csrfOk }) 
     try {
       const { url } = await beginConnection({ pool, client: bank, config, householdId: s.household_id, userId: s.user_id, bank: picked });
       await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'bank_connect_started', detail: picked.name, ip: request.ip });
-      return reply.redirect(url);
+      if (!/^https:\/\/[^\s"<>]+$/.test(url)) throw new ConnectError('The bank service returned an unexpected address.');
+      // Not a redirect: browsers apply the form-action policy to redirects after a form post and would block it.
+      // A link (and a Refresh header) is a normal navigation, so it is allowed.
+      reply.header('Refresh', `0; url=${url}`);
+      return render(reply, request, { title: 'Continue to your bank', body: bankRedirectPage({ url, bankName: picked.name }) });
     } catch (err) {
       request.log.error(err);
       return showPage(request, reply, { error: friendly(err), code: 502 });

@@ -58,12 +58,15 @@ async function reset() {
 }
 beforeEach(reset);
 
+// The address of the bank login, taken from the "Continue" page.
+const bankLink = (res) => /href="(https:\/\/[^"]+)"/.exec(res.body)[1].replaceAll('&amp;', '&');
+
 // Runs the whole connect flow and returns the pending state used.
 async function connect(b = browser, code = 'GOOD') {
   const page = await b.get('/bank');
   const started = await b.post('/bank/connect', { _csrf: b.csrf(page) });
-  assert.equal(started.statusCode, 302, 'redirected to the bank');
-  const bankUrl = new URL(started.headers.location);
+  assert.equal(started.statusCode, 200, 'a page with a link to the bank, not a redirect the form policy would block');
+  const bankUrl = new URL(bankLink(started));
   const state = bankUrl.searchParams.get('state');
   const back = await b.get(`/bank/callback?code=${code}&state=${encodeURIComponent(state)}`);
   return { started, state, back };
@@ -153,7 +156,8 @@ test('owner connects the bank, accounts are saved and the first sync runs', asyn
   assert.equal(auth.psu_type, 'personal');
   const days = (new Date(auth.access.valid_until) - Date.now()) / 86_400_000;
   assert.ok(days > 179 && days <= 180, `consent length ${days}`);
-  assert.match(started.headers.location, /^https:\/\/bank\.example\/login/);
+  assert.match(bankLink(started), /^https:\/\/bank\.example\/login/);
+  assert.match(started.headers.refresh, /^0; url=https:\/\/bank\.example\/login/);
 
   assert.equal(await count("SELECT count(*)::int n FROM accounts WHERE household_id = (SELECT household_id FROM users LIMIT 1)"), 3);
   assert.equal(await count('SELECT count(*)::int n FROM bank_transactions'), 6, '3 + 1 + 2 booked lines');
@@ -190,7 +194,7 @@ test('a wrong or reused state is refused and never reaches the bank', async () =
 test("another household cannot finish someone else's bank login", async () => {
   const page = await browser.get('/bank');
   const started = await browser.post('/bank/connect', { _csrf: browser.csrf(page) });
-  const state = new URL(started.headers.location).searchParams.get('state');
+  const state = new URL(bankLink(started)).searchParams.get('state');
 
   const other = await addUser(ctx.pool, { email: 'other@example.com', household: 'Other family', role: 'owner' });
   const b2 = new Browser(ctx.app);
@@ -203,7 +207,7 @@ test("another household cannot finish someone else's bank login", async () => {
 test('a cancelled bank login is recorded and nothing is saved', async () => {
   const page = await browser.get('/bank');
   const started = await browser.post('/bank/connect', { _csrf: browser.csrf(page) });
-  const state = new URL(started.headers.location).searchParams.get('state');
+  const state = new URL(bankLink(started)).searchParams.get('state');
   const res = await browser.get(`/bank/callback?error=access_denied&state=${encodeURIComponent(state)}`);
   assert.equal(res.headers.location, '/bank?notice=denied');
   assert.equal((await ctx.pool.query('SELECT status FROM bank_connections')).rows[0].status, 'failed');
@@ -213,7 +217,7 @@ test('a cancelled bank login is recorded and nothing is saved', async () => {
 test('a bank answer with no accounts explains how to fix it', async () => {
   const page = await browser.get('/bank');
   const started = await browser.post('/bank/connect', { _csrf: browser.csrf(page) });
-  const state = new URL(started.headers.location).searchParams.get('state');
+  const state = new URL(bankLink(started)).searchParams.get('state');
   const original = mock.state.sessionCounter;
   mock.state.failNext = null;
   // Make the mock return an empty account list once.
@@ -442,7 +446,7 @@ test('a second bank can be offered, connected on its own, and leaves the first o
     assert.match(page.body, /Connect Revolut/);
 
     const started = await browser.post('/bank/connect', { _csrf: browser.csrf(page), bank: '1' });
-    assert.equal(started.statusCode, 302);
+    assert.equal(started.statusCode, 200);
     const auth = mock.calls('POST', /^\/auth$/).at(-1).body;
     assert.deepEqual(auth.aspsp, { name: 'Revolut', country: 'LT' });
     assert.equal(auth.access.valid_until.slice(0, 4) >= '2026', true);
@@ -450,7 +454,7 @@ test('a second bank can be offered, connected on its own, and leaves the first o
     const bad = await browser.post('/bank/connect', { _csrf: browser.csrf(page), bank: '7' });
     assert.equal(bad.statusCode, 403, 'only configured banks can be chosen');
 
-    const state = new URL(started.headers.location).searchParams.get('state');
+    const state = new URL(bankLink(started)).searchParams.get('state');
     const back = await browser.get(`/bank/callback?code=GOOD&state=${encodeURIComponent(state)}`);
     assert.equal(back.headers.location, '/bank?notice=connected');
     const boc = (await ctx.pool.query("SELECT status FROM bank_connections WHERE aspsp_name = 'Bank of Cyprus'")).rows[0];

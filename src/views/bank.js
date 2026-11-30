@@ -75,3 +75,10 @@ ${connections.map((c) => {
 </section>`;
 })}`}`;
 }
+
+export function bankRedirectPage({ url, bankName }) {
+  return html`<h1>Continue to ${bankName}</h1>
+<p>You are being taken to the bank to log in and approve read-only access. If nothing happens, use the button.</p>
+<p><a class="button" href="${url}" rel="noopener noreferrer">Go to ${bankName}</a></p>
+<p class="muted">Only the bank sees your login. This app never sees your bank password.</p>`;
+}
