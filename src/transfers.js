@@ -11,6 +11,8 @@ export class TransferError extends Error {}
 
 const LEG_COLUMNS = (p) => `${p}.id AS ${p}_id, ${p}.booking_date AS ${p}_date, ${p}.description AS ${p}_description,
   ${p}.counterparty AS ${p}_counterparty, ${p}.category_id AS ${p}_category_id, ${p}.account_id AS ${p}_account_id,
+  (SELECT name FROM categories WHERE id = ${p}.category_id) AS ${p}_category,
+  (SELECT kind FROM categories WHERE id = ${p}.category_id) AS ${p}_category_kind,
   (SELECT name FROM accounts WHERE id = ${p}.account_id) AS ${p}_account`;
 
 // Every pair of lines that could be the two sides of one transfer: same amount, opposite direction,
@@ -90,7 +92,9 @@ export async function matchObviousTransfers(pool, householdId) {
   let matched = 0;
   for (const pair of (await suggestTransfers(pool, householdId)).filter((p) => p.unique)) {
     try {
-      await matchTransfer(pool, householdId, { outId: pair.o_id, inId: pair.i_id });
+      // Keep what you already chose for the outgoing side when it was an expense such as savings.
+      const keep = pair.o_category_kind === 'expense' ? pair.o_category_id : null;
+      await matchTransfer(pool, householdId, { outId: pair.o_id, inId: pair.i_id, categoryId: keep });
       matched += 1;
     } catch (err) {
       if (!(err instanceof TransferError)) throw err;

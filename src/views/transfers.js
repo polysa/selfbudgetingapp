@@ -53,10 +53,11 @@ ${pairs.map(
     ${leg(p.o_date, `out of ${p.o_account}`, p.o_counterparty, p.o_description)}
     ${leg(p.i_date, `into ${p.i_account}`, p.i_counterparty, p.i_description)}
   </div>
+  ${p.o_category ? html`<p class="muted">The outgoing payment is currently in: ${p.o_category}.</p>` : ''}
   ${p.unique ? '' : html`<p class="muted">More than one payment could match this one. Check that these are the right two.</p>`}
   <div class="tx-set">
     <select name="category_id" aria-label="How it counts">
-      ${groups.map((g) => html`<optgroup label="${g.name}">${g.items.map((c) => html`<option value="${c.id}" ${String(c.id) === String(defaultCategoryId) ? 'selected' : ''}>${c.name}</option>`)}</optgroup>`)}
+      ${groups.map((g) => html`<optgroup label="${g.name}">${g.items.map((c) => html`<option value="${c.id}" ${String(c.id) === String(p.o_category_kind === 'expense' || p.o_category_kind === 'transfer' ? p.o_category_id : defaultCategoryId) ? 'selected' : ''}>${c.name}</option>`)}</optgroup>`)}
     </select>
     <button type="submit">Match</button>
   </div>

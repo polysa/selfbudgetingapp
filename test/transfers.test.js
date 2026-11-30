@@ -187,3 +187,17 @@ test('forms need the page token', async () => {
   assert.equal((await browser.post('/transfers/00000000-0000-4000-8000-000000000000/unmatch', {})).statusCode, 403);
   assert.equal((await row(out)).transfer_id, null);
 });
+
+test('lines you already categorised keep an expense category such as savings when matched', async () => {
+  const out = await addTx(hh, current, { amount: -100, description: 'Rev fund' });
+  const incoming = await addTx(hh, revolut, { amount: 100 });
+  const savings = await categoryId(hh, 'Savings and ETF');
+  await ctx.pool.query("UPDATE bank_transactions SET category_id = $2, categorised_by = 'manual' WHERE id = $1", [out, savings]);
+
+  const page = await browser.get('/transfers');
+  assert.match(page.body, /currently in: Savings and ETF/);
+  assert.match(page.body, new RegExp(`<option value="${savings}" selected>`));
+  await browser.post('/transfers/match-all', { _csrf: browser.csrf(page) });
+  assert.equal(String((await row(out)).category_id), String(savings), 'savings is kept on the outgoing side');
+  assert.equal(String((await row(incoming)).category_id), String(await categoryId(hh, 'Between own accounts')));
+});
