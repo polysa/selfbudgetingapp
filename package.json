@@ -1,0 +1,30 @@
+{
+  "name": "household-budget",
+  "version": "0.1.0",
+  "description": "Self-hosted household budget app",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test --test-concurrency=1",
+    "start": "node --env-file=.env src/index.js",
+    "migrate": "node --env-file=.env src/cli.js migrate",
+    "cli": "node --env-file=.env src/cli.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": "true",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/formbody": "^9.0.2",
+    "@fastify/helmet": "^13.2.0",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4"
+  }
+}
