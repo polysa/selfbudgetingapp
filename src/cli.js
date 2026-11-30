@@ -9,7 +9,7 @@
 // Passwords are asked for with hidden input, or read from the variable named by --password-env.
 
 import readline from 'node:readline';
-import { loadConfig } from './config.js';
+import { banksOf, loadConfig } from './config.js';
 import { createPool } from './db.js';
 import { migrate } from './migrate.js';
 import { hashPassword, MIN_PASSWORD_LENGTH } from './auth/password.js';
@@ -112,16 +112,31 @@ commands['bank-check'] = async () => {
   console.log(`Application: ${app.name ?? '(unnamed)'}  environment: ${app.environment}  active: ${app.active}`);
   console.log(`Redirect URLs registered: ${(app.redirect_urls ?? []).join(', ') || '(none)'}`);
   console.log(`Redirect URL this app will send: ${config.publicUrl}/bank/callback`);
-  const list = await client.listAspsps(config.bankCountry);
-  const wanted = list.find((a) => a.name === config.bankName);
-  console.log(`\nBanks listed for ${config.bankCountry}: ${list.length}`);
-  if (wanted) {
-    const days = Math.floor(Number(wanted.maximum_consent_validity) / 86400);
-    console.log(`OK: "${config.bankName}" is available. Longest consent: ${Number.isFinite(days) ? `${days} days` : 'unknown'}.`);
-  } else {
-    console.log(`NOT FOUND: "${config.bankName}". Names containing "bank": ${list.map((a) => a.name).filter((n) => /bank/i.test(n)).join('; ') || '(none)'}`);
-    process.exitCode = 1;
+  for (const bank of banksOf(config)) {
+    const list = await client.listAspsps(bank.country);
+    const wanted = list.find((a) => a.name === bank.name);
+    console.log(`\nBanks listed for ${bank.country}: ${list.length}`);
+    if (wanted) {
+      const days = Math.floor(Number(wanted.maximum_consent_validity) / 86400);
+      console.log(`OK: "${bank.name}" is available. Longest consent: ${Number.isFinite(days) ? `${days} days` : 'unknown'}.`);
+    } else {
+      const first = bank.name.split(' ')[0].toLowerCase();
+      const similar = list.map((a) => a.name).filter((n) => n.toLowerCase().includes(first));
+      console.log(`NOT FOUND: "${bank.name}" (${bank.country}). ${similar.length ? `Similar names: ${similar.join('; ')}` : 'Run "budget-admin bank-list <country>" to see every name.'}`);
+      process.exitCode = 1;
+    }
   }
+};
+
+// Lists the bank names Enable Banking offers for a country, to copy into BANKS.
+commands['bank-list'] = async (pool, args) => {
+  const country = String(args._[1] ?? '').toUpperCase();
+  if (!/^[A-Z]{2}$/.test(country)) throw new Error('Usage: bank-list <two-letter country code>, for example CY or LT');
+  const client = createBankClient(loadConfig());
+  if (!client) throw new Error('Bank sync is not configured yet');
+  const list = await client.listAspsps(country);
+  console.log(`${list.length} banks for ${country}:`);
+  for (const a of list) console.log(`  ${a.name}`);
 };
 
 const args = parseArgs(process.argv.slice(2));

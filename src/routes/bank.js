@@ -1,6 +1,7 @@
 import { beginConnection, completeConnection, ConnectError } from '../bank/connect.js';
 import { BankApiError } from '../bank/client.js';
 import { syncConnection } from '../bank/sync.js';
+import { banksOf } from '../config.js';
 import { audit } from '../households.js';
 import { bankPage } from '../views/bank.js';
 
@@ -45,7 +46,11 @@ export function registerBankRoutes({ app, pool, config, bank, render, csrfOk }) 
         error,
         csrf: s.csrf_token,
         isOwner: s.role === 'owner',
-        bankName: config.bankName,
+        banks: banksOf(config).map((b, index) => ({
+          ...b,
+          index,
+          connected: connections.some((c) => c.status === 'active' && c.aspsp_name === b.name),
+        })),
         connections,
       }),
     });
@@ -63,9 +68,12 @@ export function registerBankRoutes({ app, pool, config, bank, render, csrfOk }) 
     const s = signedIn(request, reply);
     if (!s) return;
     if (!csrfOk(request) || s.role !== 'owner' || !bank) return forbidden(reply);
+    const choices = banksOf(config);
+    const picked = choices[Number(request.body?.bank ?? 0)];
+    if (!picked || !/^\d+$/.test(String(request.body?.bank ?? '0'))) return forbidden(reply);
     try {
-      const { url } = await beginConnection({ pool, client: bank, config, householdId: s.household_id, userId: s.user_id });
-      await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'bank_connect_started', ip: request.ip });
+      const { url } = await beginConnection({ pool, client: bank, config, householdId: s.household_id, userId: s.user_id, bank: picked });
+      await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'bank_connect_started', detail: picked.name, ip: request.ip });
       return reply.redirect(url);
     } catch (err) {
       request.log.error(err);

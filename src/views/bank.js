@@ -22,7 +22,7 @@ function balanceText(account) {
   return amount ? `${amount.amount} ${amount.currency}` : '';
 }
 
-export function bankPage({ configured, notice, error, csrf, isOwner, bankName, connections }) {
+export function bankPage({ configured, notice, error, csrf, isOwner, banks, connections }) {
   const note = typeof notice === 'string' && Object.hasOwn(NOTICES, notice) ? NOTICES[notice] : null;
   return html`<h1>Bank connection</h1>
 ${note ? html`<p class="${note[0] === 'ok' ? 'ok' : 'error'}" role="status">${note[1]}</p>` : ''}
@@ -32,10 +32,13 @@ ${!configured
       <p class="muted">An administrator needs to add the Enable Banking application (see the README, "Bank sync").</p></section>`
   : html`
 ${isOwner
-  ? html`<form method="post" action="/bank/connect">
+  ? html`<div class="row">${banks.map(
+      (b) => html`<form method="post" action="/bank/connect">
       <input type="hidden" name="_csrf" value="${csrf}">
-      <button type="submit">${connections.some((c) => c.status === 'active') ? 'Reconnect' : 'Connect'} ${bankName}</button>
-    </form>
+      <input type="hidden" name="bank" value="${b.index}">
+      <button type="submit">${b.connected ? 'Reconnect' : 'Connect'} ${b.name}</button>
+    </form>`,
+    )}</div>
     <p class="muted">You will log in at the bank and approve read-only access to your accounts. The app can never move money.</p>`
   : html`<p class="muted">Only an owner can connect or change bank connections.</p>`}
 ${connections.length === 0 ? html`<p>No bank connected yet.</p>` : ''}
@@ -46,7 +49,7 @@ ${connections.map((c) => {
   <p class="muted">Approved until ${fmtDate(c.valid_until)}${left !== null && c.status === 'active' ? ` (${left} days left)` : ''}
     · Last sync ${c.last_sync_at ? new Date(c.last_sync_at).toISOString().replace('T', ' ').slice(0, 16) + ' UTC' : 'never'}</p>
   ${c.status === 'active' && left !== null && left <= 14
-    ? html`<p class="error">The bank approval ends soon. Press Reconnect above to renew it.</p>`
+    ? html`<p class="error">The bank approval ends soon. Press Reconnect for this bank above to renew it.</p>`
     : ''}
   ${c.last_error ? html`<p class="error">${c.last_error}</p>` : ''}
   ${c.accounts.map(

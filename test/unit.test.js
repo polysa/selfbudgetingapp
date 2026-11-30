@@ -4,7 +4,7 @@ import { hashPassword, verifyPassword } from '../src/auth/password.js';
 import { base32Decode, base32Encode, codeForStep, generateSecret, verifyCode, stepFor } from '../src/auth/totp.js';
 import { decrypt, encrypt } from '../src/auth/secrets.js';
 import { esc, html, raw } from '../src/views/html.js';
-import { loadConfig } from '../src/config.js';
+import { banksOf, loadConfig, parseBanks } from '../src/config.js';
 import { freshDb } from './helpers.js';
 import { migrate } from '../src/migrate.js';
 
@@ -73,4 +73,16 @@ test('migrations apply once and can be re-run safely', async () => {
   const { rows } = await pool.query('SELECT name FROM schema_migrations');
   assert.deepEqual(rows.map((r) => r.name), ['001_foundation.sql', '002_bank.sql']);
   await pool.end();
+});
+
+test('the BANKS setting lists banks with their country, and falls back to the single bank', () => {
+  assert.deepEqual(parseBanks('Bank of Cyprus:CY, Revolut:lt'), [
+    { name: 'Bank of Cyprus', country: 'CY' },
+    { name: 'Revolut', country: 'LT' },
+  ]);
+  assert.equal(parseBanks(''), null);
+  assert.throws(() => parseBanks('Revolut'), /Bank name:CC/);
+  assert.throws(() => parseBanks('Revolut:LTU'), /Bank name:CC/);
+  assert.deepEqual(banksOf({ bankName: 'Bank of Cyprus', bankCountry: 'CY' }), [{ name: 'Bank of Cyprus', country: 'CY' }]);
+  assert.equal(banksOf({ banks: [{ name: 'A', country: 'CY' }] }).length, 1);
 });

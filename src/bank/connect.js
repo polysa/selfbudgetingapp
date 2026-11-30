@@ -24,11 +24,14 @@ export async function resolveBank(client, { bankName, bankCountry }) {
 }
 
 // Step 1: record a pending connection and get the bank login address.
-export async function beginConnection({ pool, client, config, householdId, userId, now = new Date() }) {
+export async function beginConnection({ pool, client, config, householdId, userId, bank: chosen, now = new Date() }) {
   if (!config.publicUrl.startsWith('https://')) {
     throw new ConnectError('PUBLIC_URL must be the https address of this app (needed for the bank redirect).');
   }
-  const bank = await resolveBank(client, config);
+  const bank = await resolveBank(client, {
+    bankName: chosen?.name ?? config.bankName,
+    bankCountry: chosen?.country ?? config.bankCountry,
+  });
   const state = randomBytes(24).toString('base64url');
   const validUntil = new Date(now.getTime() + bank.validityDays * 86_400_000);
 

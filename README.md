@@ -62,6 +62,9 @@ Good to know:
 - Many banks allow only about 4 background fetches a day. One sync a day stays well within that.
 - Only the last four digits of an account are stored, never full account numbers.
 - Disconnecting asks the bank to end the approval; saved transactions stay.
+- To offer more than one bank, add a `BANKS` line to `/etc/budget/env`, then `sudo systemctl restart budget`:
+  `BANKS=Bank of Cyprus:CY,Revolut:LT`. Each entry is the exact name from `bank-list`, a colon, and the country
+  code Enable Banking lists it under. Link each account in the Enable Banking portal first (restricted mode).
 - If the check says the bank name is not found, set `BANK_ASPSP_NAME` in `/etc/budget/env` to the exact
   name it lists, then `sudo systemctl restart budget`.
 - Not yet confirmed against the real service: this code was tested against a stand-in for the Enable Banking
@@ -74,7 +77,8 @@ Good to know:
 | --- | --- |
 | `sudo budget-update` | Backs up, pulls the latest code, restarts |
 | `sudo budget-bank-setup ...` | Connects the Enable Banking application (see Bank sync) |
-| `sudo budget-admin bank-check` | Checks the Enable Banking settings and that your bank is listed |
+| `sudo budget-admin bank-check` | Checks the Enable Banking settings and that your banks are listed |
+| `sudo budget-admin bank-list LT` | Lists the bank names Enable Banking offers for a country |
 | `sudo budget-backup` | Encrypted database backup now (also runs nightly at 02:30) |
 | `sudo budget-admin create-user ...` | Add a login |
 | `sudo budget-admin reset-2fa --email x` | Lost phone: remove 2FA, set it up again at next login |

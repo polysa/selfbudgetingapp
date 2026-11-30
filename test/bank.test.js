@@ -430,3 +430,33 @@ test('the notice in the address bar can only show the fixed messages', async () 
   }
   assert.match((await browser.get('/bank?notice=denied')).body, /cancelled or refused/);
 });
+
+test('a second bank can be offered, connected on its own, and leaves the first one alone', async () => {
+  await connect();
+  const twoBanks = { ...ctx.config, banks: [{ name: 'Bank of Cyprus', country: 'CY' }, { name: 'Revolut', country: 'LT' }] };
+  const saved = ctx.config;
+  Object.assign(ctx.config, twoBanks);
+  try {
+    const page = await browser.get('/bank');
+    assert.match(page.body, /Reconnect Bank of Cyprus/);
+    assert.match(page.body, /Connect Revolut/);
+
+    const started = await browser.post('/bank/connect', { _csrf: browser.csrf(page), bank: '1' });
+    assert.equal(started.statusCode, 302);
+    const auth = mock.calls('POST', /^\/auth$/).at(-1).body;
+    assert.deepEqual(auth.aspsp, { name: 'Revolut', country: 'LT' });
+    assert.equal(auth.access.valid_until.slice(0, 4) >= '2026', true);
+
+    const bad = await browser.post('/bank/connect', { _csrf: browser.csrf(page), bank: '7' });
+    assert.equal(bad.statusCode, 403, 'only configured banks can be chosen');
+
+    const state = new URL(started.headers.location).searchParams.get('state');
+    const back = await browser.get(`/bank/callback?code=GOOD&state=${encodeURIComponent(state)}`);
+    assert.equal(back.headers.location, '/bank?notice=connected');
+    const boc = (await ctx.pool.query("SELECT status FROM bank_connections WHERE aspsp_name = 'Bank of Cyprus'")).rows[0];
+    assert.equal(boc.status, 'active', 'connecting Revolut does not retire the Bank of Cyprus consent');
+  } finally {
+    delete ctx.config.banks;
+    Object.assign(ctx.config, { bankName: saved.bankName });
+  }
+});

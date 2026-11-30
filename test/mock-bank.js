@@ -80,12 +80,13 @@ export async function startMockBank({ publicKeyPem, appId }) {
       return send(200, { name: 'Home budget', kid: appId, environment: 'PRODUCTION', active: true, redirect_urls: ['https://budget.test/bank/callback'] });
     }
     if (req.method === 'GET' && url.pathname === '/aspsps') {
-      return send(200, {
-        aspsps: [
-          { name: 'Bank of Cyprus', country: 'CY', maximum_consent_validity: 15552000 },
-          { name: 'Hellenic Bank', country: 'CY', maximum_consent_validity: 7776000 },
-        ],
-      });
+      const all = [
+        { name: 'Bank of Cyprus', country: 'CY', maximum_consent_validity: 15552000 },
+        { name: 'Hellenic Bank', country: 'CY', maximum_consent_validity: 7776000 },
+        { name: 'Revolut', country: 'LT', maximum_consent_validity: 7776000 },
+      ];
+      const wanted = url.searchParams.get('country');
+      return send(200, { aspsps: wanted ? all.filter((a) => a.country === wanted) : all });
     }
     if (req.method === 'POST' && url.pathname === '/auth') {
       return send(200, { url: `https://bank.example/login?state=${encodeURIComponent(body.state)}`, authorization_id: 'auth-1' });

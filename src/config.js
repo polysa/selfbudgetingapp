@@ -38,7 +38,29 @@ export function loadConfig(env = process.env) {
     // The exact bank name in Enable Banking's list (run the bank-check command to confirm it).
     bankName: env.BANK_ASPSP_NAME ?? 'Bank of Cyprus',
     bankCountry: env.BANK_ASPSP_COUNTRY ?? 'CY',
+    // Banks offered on the Bank page, as "Name:CC,Name:CC". Revolut accounts of Cyprus residents are
+    // held by Revolut Bank UAB, which Enable Banking lists under LT (run "budget-admin bank-list LT").
+    banks: parseBanks(env.BANKS),
     // Local hour (0-23) after which the daily sync may run.
     syncHour: Number(env.SYNC_HOUR ?? 5),
   };
+}
+
+// "Bank of Cyprus:CY,Revolut:LT" -> [{ name, country }]. Empty means the single-bank settings above.
+export function parseBanks(text) {
+  if (!text || !text.trim()) return null;
+  return text.split(',').map((part) => {
+    const i = part.lastIndexOf(':');
+    const name = part.slice(0, i).trim();
+    const country = part.slice(i + 1).trim().toUpperCase();
+    if (i < 1 || !name || !/^[A-Z]{2}$/.test(country)) {
+      throw new Error(`BANKS entry "${part.trim()}" must look like "Bank name:CC"`);
+    }
+    return { name, country };
+  });
+}
+
+// The banks the Bank page offers: the BANKS list, or the one bank from BANK_ASPSP_NAME.
+export function banksOf(config) {
+  return config.banks?.length ? config.banks : [{ name: config.bankName, country: config.bankCountry }];
 }
