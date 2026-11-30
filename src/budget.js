@@ -92,6 +92,9 @@ export async function monthSummary(pool, householdId, month) {
     plannedSpend: sum(expense, 'planned'),
     actualSpend: sum(expense, 'actual'),
   };
+  // Spending in categories that have a plan, against spending in ones that do not: only the first is comparable with the plan.
+  totals.actualPlanned = sum(expense.filter((i) => i.hasPlan), 'actual');
+  totals.actualUnplanned = round2(totals.actualSpend - totals.actualPlanned);
   totals.plannedLeft = round2(totals.plannedIncome - totals.plannedSpend);
   totals.actualLeft = round2(totals.actualIncome - totals.actualSpend);
 
@@ -137,14 +140,15 @@ export async function monthTrend(pool, householdId, month, count = 6) {
 }
 
 // Spending per day of the month, as an array indexed by day number (1..31).
-export async function spendByDay(pool, householdId, month) {
+export async function spendByDay(pool, householdId, month, onlyCategoryIds = null) {
   const { rows } = await pool.query(
     `SELECT extract(day FROM t.booking_date)::int AS d, sum(-t.amount) AS spend
        FROM bank_transactions t JOIN categories c ON c.id = t.category_id AND c.household_id = t.household_id
       WHERE t.household_id = $1 AND c.kind = 'expense'
         AND t.booking_date >= $2::date AND t.booking_date < ($2::date + interval '1 month')
+        AND ($3::bigint[] IS NULL OR c.id = ANY($3::bigint[]))
       GROUP BY d`,
-    [householdId, `${month}-01`],
+    [householdId, `${month}-01`, onlyCategoryIds],
   );
   const daily = [];
   for (const r of rows) daily[r.d] = round2(Number(r.spend));

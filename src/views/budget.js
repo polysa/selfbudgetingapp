@@ -44,17 +44,17 @@ export function budgetPage({ summary, trend, daily, upTo, csrf, isOwner }) {
   const sliceTotal = slices.reduce((a, g) => a + g.actual, 0);
   const days = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
   const paceNow = totals.plannedSpend > 0 && upTo > 0 ? (totals.plannedSpend * upTo) / days : 0;
-  const ahead = totals.actualSpend - paceNow;
+  const ahead = totals.actualPlanned - paceNow;
   const maxGroup = Math.max(...summary.expense.flatMap((g) => [g.actual, g.planned]), 1);
   return html`${nav}
 ${waiting.count > 0
   ? html`<p class="card warn"><a href="/transactions?month=${month}">${waiting.count} ${waiting.count === 1 ? 'payment' : 'payments'} from this month (${money(waiting.out)} out) not categorised yet</a>. They are not counted below.</p>`
   : ''}
 <section class="card hero">
-  ${ring({ spent: totals.actualSpend, planned: totals.plannedSpend })}
+  ${ring({ spent: totals.actualPlanned, planned: totals.plannedSpend })}
   <div class="totals">
     <div><span class="muted">Income</span><strong class="in">${money(totals.actualIncome)}</strong>${totals.plannedIncome > 0 ? html`<span class="muted">of ${money(totals.plannedIncome)}</span>` : ''}</div>
-    <div><span class="muted">Spent</span><strong>${money(totals.actualSpend)}</strong>${totals.plannedSpend > 0 ? html`<span class="muted">of ${money(totals.plannedSpend)}</span>` : ''}</div>
+    <div><span class="muted">Spent</span><strong>${money(totals.actualSpend)}</strong>${totals.plannedSpend > 0 ? html`<span class="muted">${money(totals.actualPlanned)} of ${money(totals.plannedSpend)} planned</span>` : ''}${totals.plannedSpend > 0 && totals.actualUnplanned > 0 ? html`<span class="muted">${money(totals.actualUnplanned)} not planned</span>` : ''}</div>
     <div><span class="muted">Left so far</span><strong class="${totals.actualLeft < 0 ? 'over-text' : 'in'}">${money(totals.actualLeft)}</strong>${summary.hasAnyPlan ? html`<span class="muted">plan ${money(totals.plannedLeft)}</span>` : ''}</div>
   </div>
 </section>
@@ -70,7 +70,7 @@ ${slices.length
   </div></section>`
   : ''}
 ${upTo > 0 && Object.keys(daily).length
-  ? html`<section class="card"><h2>Spending through the month</h2>
+  ? html`<section class="card"><h2>Spending through the month</h2>${totals.plannedSpend > 0 ? html`<p class="muted legendline">Categories with a plan only.</p>` : ''}
   ${paceChart({ month, daily, upTo, planned: totals.plannedSpend })}
   <p class="legendline"><span class="sw line"></span> Spent so far ${totals.plannedSpend > 0 ? html`<span class="sw plan"></span> Plan pace` : ''}</p>
   ${paceNow > 0 ? html`<p class="${ahead > 0 ? 'over-text' : 'in'} pacenote">${ahead > 0 ? `▲ ${money(ahead)} ahead of plan pace` : `✓ ${money(-ahead)} under plan pace`}<span class="muted"> by day ${upTo}</span></p>` : ''}

@@ -69,6 +69,8 @@ test('the month shows planned against actual, and leaves out transfers and not-h
   assert.equal(s.totals.plannedSpend, 700);
   assert.equal(s.totals.actualLeft, 3004.69);
   assert.deepEqual(s.waiting, { count: 1, out: 35 });
+  assert.equal(s.totals.actualPlanned, 500, 'Kia loan and Groceries have a plan; Fuel does not');
+  assert.equal(s.totals.actualUnplanned, 10);
   const groceries = s.expense.flatMap((g) => g.items).find((i) => i.name === 'Groceries');
   assert.deepEqual([groceries.actual, groceries.planned, groceries.lines], [200, 400, 2]);
   assert.deepEqual(s.leftOut.map((o) => o.name).sort(), ['Between own accounts', 'Business and other households']);

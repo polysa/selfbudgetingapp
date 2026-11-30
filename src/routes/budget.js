@@ -21,12 +21,15 @@ export function registerBudgetRoutes({ app, pool, render, csrfOk, now = () => ne
     const today = todayIso(now());
     const daysInMonth = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
     const upTo = today.slice(0, 7) === month ? Number(today.slice(8, 10)) : today.slice(0, 7) > month ? daysInMonth : 0;
+    const summary = await monthSummary(pool, s.household_id, month);
+    // With a plan, the pace line follows only the categories that have one, so it is comparable with the plan.
+    const planned = summary.expense.flatMap((g) => g.items).filter((i) => i.hasPlan).map((i) => i.id);
     return render(reply, request, {
       title: 'Budget',
       body: budgetPage({
-        summary: await monthSummary(pool, s.household_id, month),
+        summary,
         trend: await monthTrend(pool, s.household_id, month),
-        daily: await spendByDay(pool, s.household_id, month),
+        daily: await spendByDay(pool, s.household_id, month, summary.hasAnyPlan && planned.length ? planned : null),
         upTo,
         csrf: s.csrf_token,
         isOwner: s.role === 'owner',
