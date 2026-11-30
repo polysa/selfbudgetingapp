@@ -8,6 +8,7 @@ import {
   listCategories,
   listRules,
   previewPattern,
+  setShiftDay,
 } from '../categories.js';
 import { audit } from '../households.js';
 import { countObviousTransfers } from '../transfers.js';
@@ -129,7 +130,7 @@ export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
         csrf: s.csrf_token,
         isOwner: s.role === 'owner',
         categories: await listCategories(pool, s.household_id),
-        added: request.query?.added === '1',
+        added: request.query?.added ?? '',
       }),
     });
   });
@@ -176,6 +177,24 @@ export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
       }),
     });
   }
+
+  app.post('/categories/:id/shift', async (request, reply) => {
+    const s = signedIn(request, reply);
+    if (!s) return;
+    if (!csrfOk(request) || s.role !== 'owner') return forbidden(reply);
+    try {
+      if (!(await setShiftDay(pool, s.household_id, request.params.id, request.body?.shift_day))) return reply.code(404).type('text/plain').send('Not found');
+    } catch (err) {
+      if (!(err instanceof CategoryError)) throw err;
+      return render(reply, request, {
+        title: 'Categories',
+        code: 422,
+        body: categoriesPage({ csrf: s.csrf_token, isOwner: true, categories: await listCategories(pool, s.household_id), error: err.message }),
+      });
+    }
+    await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'category_shift_set', detail: `category=${request.params.id}`, ip: request.ip });
+    return reply.redirect('/categories?added=2');
+  });
 
   app.get('/rules', async (request, reply) => {
     const s = signedIn(request, reply);

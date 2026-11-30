@@ -1,8 +1,8 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { addUser, Browser, signIn, startApp } from './helpers.js';
-import { ensureCategories, resetMonth } from '../src/categories.js';
-import { currentMonth, monthSummary, parseAmount, planFor, savePlan, savePlanByName, shiftMonth } from '../src/budget.js';
+import { ensureCategories, resetMonth, setShiftDay } from '../src/categories.js';
+import { currentMonth, monthSummary, monthTrend, parseAmount, planFor, savePlan, savePlanByName, shiftMonth } from '../src/budget.js';
 
 let ctx;
 let browser;
@@ -252,4 +252,34 @@ test('resetting a month clears bank categories and transfer matches there, and n
   assert.notEqual((await row(dec)).category_id, null, 'other months are untouched');
   assert.notEqual((await row(other)).category_id, null, 'other households are untouched');
   assert.equal((await ctx.pool.query("SELECT count(*)::int n FROM bank_transactions WHERE source = 'manual' AND category_id IS NOT NULL")).rows[0].n, 1, 'hand-entered cash is kept');
+});
+
+test('a salary paid at the end of the month counts toward the next month', async () => {
+  const salary = await cat(hh, 'Salary');
+  await addTx(hh, acct, { date: '2026-11-30', amount: 3514.69, category: 'Salary' });
+  await addTx(hh, acct, { date: '2026-11-03', amount: 100, category: 'Salary' });
+  await addTx(hh, acct, { date: '2026-12-29', amount: 3514.69, category: 'Salary' });
+  assert.equal((await monthSummary(ctx.pool, hh, '2026-12')).totals.actualIncome, 3514.69, 'before a day is set, each payment counts where it was booked');
+  assert.equal((await monthSummary(ctx.pool, hh, '2026-11')).totals.actualIncome, 3614.69);
+
+  const page = await browser.get('/categories');
+  assert.match(page.body, /Income paid at the end of the month/);
+  const res = await browser.post(`/categories/${salary}/shift`, { _csrf: browser.csrf(page), shift_day: '25' });
+  assert.equal(res.headers.location, '/categories?added=2');
+  assert.match((await browser.get('/categories')).body, /paid on or after day 25 counts toward next month/);
+
+  assert.equal((await monthSummary(ctx.pool, hh, '2026-11')).totals.actualIncome, 100, 'the 30 Nov salary leaves November');
+  assert.equal((await monthSummary(ctx.pool, hh, '2026-12')).totals.actualIncome, 3514.69, 'and funds December');
+  assert.equal((await monthSummary(ctx.pool, hh, '2027-01')).totals.actualIncome, 3514.69, 'the 29 Dec salary funds January');
+  const trend = await monthTrend(ctx.pool, hh, '2026-12', 3);
+  assert.deepEqual(trend.map((t) => [t.month, t.income]), [['2026-10', 0], ['2026-11', 100], ['2026-12', 3514.69]]);
+
+  assert.equal((await browser.post(`/categories/${salary}/shift`, { _csrf: browser.csrf(page), shift_day: '' })).headers.location, '/categories?added=2');
+  assert.equal((await monthSummary(ctx.pool, hh, '2026-11')).totals.actualIncome, 3614.69, 'turned off again');
+  for (const bad of ['1', '32', 'x', '2.5']) {
+    assert.equal((await browser.post(`/categories/${salary}/shift`, { _csrf: browser.csrf(page), shift_day: bad })).statusCode, 422, bad);
+  }
+  assert.equal((await browser.post(`/categories/${await cat(hh, 'Groceries')}/shift`, { _csrf: browser.csrf(page), shift_day: '25' })).statusCode, 404, 'income categories only');
+  assert.equal((await browser.post(`/categories/${salary}/shift`, { shift_day: '25' })).statusCode, 403, 'needs the page token');
+  assert.equal(await setShiftDay(ctx.pool, hh, 'abc', '25'), false);
 });

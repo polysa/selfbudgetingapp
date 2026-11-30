@@ -94,12 +94,22 @@ ${rows.map((t) => {
 export function categoriesPage({ csrf, isOwner, categories, error, added }) {
   const groups = groupOf(categories);
   return html`<h1>Categories</h1>
-${added ? html`<p class="ok" role="status">Category added.</p>` : ''}
+${added === '1' || added === '2' ? html`<p class="ok" role="status">${added === '2' ? 'Saved.' : 'Category added.'}</p>` : ''}
 ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
 ${groups.map(
   (g) => html`<section class="card"><h2>${g.name}</h2>
-  <ul>${g.items.map((c) => html`<li>${c.name} <span class="muted">· ${c.kind}${c.uses ? ` · ${c.uses} payments` : ''}</span></li>`)}</ul></section>`,
+  <ul>${g.items.map((c) => html`<li>${c.name} <span class="muted">· ${c.kind}${c.uses ? ` · ${c.uses} payments` : ''}${c.kind === 'income' && c.shift_day ? ` · paid on or after day ${c.shift_day} counts toward next month` : ''}</span></li>`)}</ul></section>`,
 )}
+${isOwner && categories.some((c) => c.kind === 'income')
+  ? html`<section class="card"><h2>Income paid at the end of the month</h2>
+  <p class="muted">A salary paid on the 30th pays for next month. Give an income category a day, and anything paid on or after that day counts toward the following month's budget. Leave it empty to count every payment in the month it arrives.</p>
+  ${categories.filter((c) => c.kind === 'income').map((c) => html`<form method="post" action="/categories/${c.id}/shift" class="tx-set">
+    <input type="hidden" name="_csrf" value="${csrf}">
+    <label class="grow-label">${c.name}<input name="shift_day" inputmode="numeric" maxlength="2" value="${c.shift_day ?? ''}" placeholder="e.g. 25" aria-label="${c.name}: day of the month"></label>
+    <button type="submit" class="secondary">Save</button>
+  </form>`)}
+  </section>`
+  : ''}
 ${isOwner
   ? html`<section class="card"><h2>Add a category</h2>
   <form method="post" action="/categories">

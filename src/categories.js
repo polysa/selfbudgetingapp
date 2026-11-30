@@ -239,3 +239,17 @@ export async function addRule(pool, householdId, { pattern, categoryId, userId =
   );
   return applyRules(pool, householdId);
 }
+
+// For an income category: payments booked on or after this day of the month count toward the next month
+// (day = null or '' turns it off). Returns false if the category is not an income category of this household.
+export async function setShiftDay(pool, householdId, categoryId, day) {
+  if (!/^\d+$/.test(String(categoryId))) return false;
+  const text = String(day ?? '').trim();
+  let value = null;
+  if (text !== '') {
+    if (!/^\d{1,2}$/.test(text) || Number(text) < 2 || Number(text) > 31) throw new CategoryError('Use a day of the month from 2 to 31, or leave it empty.');
+    value = Number(text);
+  }
+  const res = await pool.query("UPDATE categories SET shift_day = $3 WHERE id = $1 AND household_id = $2 AND kind = 'income'", [categoryId, householdId, value]);
+  return res.rowCount > 0;
+}

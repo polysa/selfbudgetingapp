@@ -43,6 +43,11 @@ export async function planFor(pool, householdId, month) {
   return new Map(rows.map((r) => [String(r.category_id), Number(r.amount)]));
 }
 
+// The month a payment counts in: its booking month, or the next one for a category with a shift day
+// (a salary paid on or after that day funds the following month).
+const budgetMonth = (t, c) =>
+  `(date_trunc('month', ${t}.booking_date)::date + CASE WHEN ${c}.shift_day IS NOT NULL AND extract(day FROM ${t}.booking_date) >= ${c}.shift_day THEN interval '1 month' ELSE interval '0' END)::date`;
+
 // Everything the month page shows.
 export async function monthSummary(pool, householdId, month) {
   const start = `${month}-01`;
@@ -54,7 +59,7 @@ export async function monthSummary(pool, householdId, month) {
        FROM categories c
        LEFT JOIN bank_transactions t
          ON t.category_id = c.id AND t.household_id = c.household_id
-        AND t.booking_date >= $2::date AND t.booking_date < ($2::date + interval '1 month')
+        AND ${budgetMonth('t', 'c')} = $2::date
       WHERE c.household_id = $1
       GROUP BY c.id
       ORDER BY c.sort, c.id`,
@@ -127,12 +132,14 @@ export async function monthSummary(pool, householdId, month) {
 export async function monthTrend(pool, householdId, month, count = 6) {
   const { rows } = await pool.query(
     `SELECT to_char(m, 'YYYY-MM') AS month,
-            coalesce(sum(CASE WHEN c.kind = 'income' THEN t.amount END), 0) AS income,
-            coalesce(sum(CASE WHEN c.kind = 'expense' THEN -t.amount END), 0) AS spend
+            coalesce(sum(CASE WHEN x.kind = 'income' THEN x.amount END), 0) AS income,
+            coalesce(sum(CASE WHEN x.kind = 'expense' THEN -x.amount END), 0) AS spend
        FROM generate_series($2::date - (($3::int - 1) * interval '1 month'), $2::date, interval '1 month') m
-       LEFT JOIN bank_transactions t
-         ON t.household_id = $1 AND t.booking_date >= m AND t.booking_date < m + interval '1 month'
-       LEFT JOIN categories c ON c.id = t.category_id AND c.household_id = t.household_id AND c.kind IN ('income', 'expense')
+       LEFT JOIN (
+         SELECT t.amount, c.kind, ${budgetMonth('t', 'c')} AS bm
+           FROM bank_transactions t JOIN categories c ON c.id = t.category_id AND c.household_id = t.household_id
+          WHERE t.household_id = $1 AND c.kind IN ('income', 'expense')
+       ) x ON x.bm = m::date
       GROUP BY m ORDER BY m`,
     [householdId, `${month}-01`, count],
   );
