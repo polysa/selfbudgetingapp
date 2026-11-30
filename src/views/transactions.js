@@ -28,9 +28,10 @@ const query = (filters, extra = {}) => {
   return s ? `?${s}` : '';
 };
 
-export function transactionsPage({ csrf, rows, categories, accounts, months, filters, categoryName = null, todoCount, transferHint = 0, saved, others, page, hasMore, back }) {
+export function transactionsPage({ csrf, rows, categories, accounts, months, filters, categoryName = null, todoCount, transferHint = 0, saved, noRule = false, others, page, hasMore, back }) {
   const groups = groupOf(categories);
   return html`<h1 id="top">Transactions</h1>
+${noRule ? html`<p class="error" role="alert">The words to match on must appear in the payment itself, so no rule was saved. The category was still set.</p>` : ''}
 ${saved ? html`<p class="ok" role="status">Saved.${others > 0 ? ` ${others} similar ${others === 1 ? 'payment was' : 'payments were'} categorised too.` : ''}</p>` : ''}
 ${transferHint > 0 ? html`<p class="card"><a href="/transfers">${transferHint} possible ${transferHint === 1 ? 'transfer' : 'transfers'} between your own accounts to match</a></p>` : ''}
 <p class="muted">${todoCount === 0 ? 'Everything is categorised.' : `${todoCount} waiting for a category.`}</p>
@@ -77,7 +78,8 @@ ${rows.map((t) => {
     <button type="submit">Save</button>
   </div>
   ${pattern.length >= 3
-    ? html`<label class="check"><input type="checkbox" name="make_rule" value="1" checked> Do the same for anything matching “${pattern}”</label>`
+    ? html`<div class="check rule"><label><input type="checkbox" name="make_rule" value="1" checked> Do the same for payments containing</label>
+    <input name="rule_pattern" value="${pattern}" maxlength="80" aria-label="Words to match on"></div>`
     : ''}
   ${t.category_id ? html`<p class="muted tx-by">${t.categorised_by === 'rule' ? 'Filled in by a rule' : 'Set by hand'}</p>` : ''}
 </form>`;
@@ -119,10 +121,35 @@ ${isOwner
 <p class="muted"><a href="/transactions">Back to transactions</a></p>`;
 }
 
-export function rulesPage({ csrf, rules, deleted }) {
+export function rulesPage({ csrf, rules, categories, deleted, added, error, q = '', preview = null, categoryId = '' }) {
+  const groups = groupOf(categories);
   return html`<h1>Rules</h1>
 ${deleted ? html`<p class="ok" role="status">Rule removed. Lines it already categorised keep their category.</p>` : ''}
-<p class="muted">A rule fills in the category of new payments whose counterparty or description contains the words below. Rules are created when you tick “Do the same…” while categorising.</p>
+${added !== null && added !== undefined ? html`<p class="ok" role="status">Rule saved. ${added} waiting ${added === 1 ? 'payment was' : 'payments were'} categorised.</p>` : ''}
+${error ? html`<p class="error" role="alert">${error}</p>` : ''}
+<p class="muted">A rule fills in the category of payments whose counterparty or description contains the words you give it, now and on every future sync. A few distinctive words are enough, for example <em>erb asfalistiki</em> or <em>eurolife</em>.</p>
+<form method="get" action="/rules" class="filters">
+  <label>Words to look for <input name="q" value="${q}" maxlength="80" placeholder="e.g. erb cyprialife"></label>
+  <button type="submit" class="secondary">Check</button>
+</form>
+${preview
+  ? html`<section class="card">
+  <p><strong>${preview.total}</strong> ${preview.total === 1 ? 'payment contains' : 'payments contain'} “${preview.pattern}”, <strong>${preview.waiting}</strong> still waiting for a category.</p>
+  <ul>${preview.samples.map((r) => html`<li class="muted">${r.booking_date} · ${Number(r.amount).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · ${r.counterparty || r.description}</li>`)}</ul>
+  ${preview.total > 0
+    ? html`<form method="post" action="/rules" class="tx-set">
+    <input type="hidden" name="_csrf" value="${csrf}">
+    <input type="hidden" name="pattern" value="${preview.pattern}">
+    <select name="category_id" aria-label="Category" required>
+      <option value="">Choose a category…</option>
+      ${groups.map((g) => html`<optgroup label="${g.name}">${g.items.map((c) => html`<option value="${c.id}" ${String(categoryId) === String(c.id) ? 'selected' : ''}>${c.name}</option>`)}</optgroup>`)}
+    </select>
+    <button type="submit">Save rule</button>
+  </form>`
+    : ''}
+</section>`
+  : q ? html`<section class="card"><p>Type at least 3 letters.</p></section>` : ''}
+<h2>Your rules</h2>
 ${rules.length === 0 ? html`<section class="card"><p>No rules yet.</p></section>` : ''}
 ${rules.map(
   (r) => html`<form method="post" action="/rules/${r.id}/delete" class="card tx">

@@ -1,11 +1,13 @@
 import {
   addCategory,
+  addRule,
   categoriseTransaction,
   CategoryError,
   deleteRule,
   ensureCategories,
   listCategories,
   listRules,
+  previewPattern,
 } from '../categories.js';
 import { audit } from '../households.js';
 import { countObviousTransfers } from '../transfers.js';
@@ -90,6 +92,7 @@ export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
         todoCount: todo,
         transferHint: await countObviousTransfers(pool, s.household_id),
         saved: q.saved === '1',
+        noRule: q.norule === '1',
         others: Math.min(Number.parseInt(q.others, 10) || 0, 100000),
         page: pageNo,
         hasMore,
@@ -106,13 +109,14 @@ export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
       txId: request.params.id,
       categoryId: request.body?.category_id ?? '',
       makeRule: request.body?.make_rule === '1',
+      rulePattern: request.body?.rule_pattern ?? null,
       userId: s.user_id,
     });
     if (!result) return reply.code(404).type('text/plain').send('Not found');
     await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'transaction_categorised', detail: `tx=${request.params.id}`, ip: request.ip });
     const back = safeBack(request.body?.back);
     const sep = back.includes('?') ? '&' : '?';
-    return reply.redirect(`${back}${sep}saved=1&others=${result.others}#top`);
+    return reply.redirect(`${back}${sep}saved=1&others=${result.others}${result.ruleRefused ? '&norule=1' : ''}#top`);
   });
 
   app.get('/categories', async (request, reply) => {
@@ -152,13 +156,45 @@ export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
     }
   });
 
+  async function showRules(request, reply, s, { error = null, code = 200, form = {} } = {}) {
+    await ensureCategories(pool, s.household_id);
+    const q = String(form.pattern ?? request.query?.q ?? '').slice(0, 80);
+    const added = /^\d{1,6}$/.test(request.query?.added ?? '') ? Number(request.query.added) : null;
+    return render(reply, request, {
+      title: 'Rules',
+      code,
+      body: rulesPage({
+        csrf: s.csrf_token,
+        rules: await listRules(pool, s.household_id),
+        categories: await listCategories(pool, s.household_id),
+        deleted: request.query?.deleted === '1',
+        added,
+        error,
+        q,
+        preview: q ? await previewPattern(pool, s.household_id, q) : null,
+        categoryId: form.category_id ?? '',
+      }),
+    });
+  }
+
   app.get('/rules', async (request, reply) => {
     const s = signedIn(request, reply);
     if (!s) return;
-    return render(reply, request, {
-      title: 'Rules',
-      body: rulesPage({ csrf: s.csrf_token, rules: await listRules(pool, s.household_id), deleted: request.query?.deleted === '1' }),
-    });
+    return showRules(request, reply, s);
+  });
+
+  app.post('/rules', async (request, reply) => {
+    const s = signedIn(request, reply);
+    if (!s) return;
+    if (!csrfOk(request)) return forbidden(reply);
+    try {
+      const n = await addRule(pool, s.household_id, { pattern: request.body?.pattern, categoryId: request.body?.category_id, userId: s.user_id });
+      await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'rule_added', detail: `n=${n}`, ip: request.ip });
+      return reply.redirect(`/rules?added=${n}`);
+    } catch (err) {
+      if (!(err instanceof CategoryError)) throw err;
+      return showRules(request, reply, s, { error: err.message, code: 422, form: request.body ?? {} });
+    }
   });
 
   app.post('/rules/:id/delete', async (request, reply) => {

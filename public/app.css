@@ -204,3 +204,6 @@ svg.gbar .planmark { fill: var(--muted); opacity: 0.55; }
 .grow { padding: 8px 0; border-top: 1px solid var(--line); }
 .grow:first-of-type { border-top: 0; }
 .chart { max-height: 260px; }
+.check.rule { flex-direction: column; gap: 6px; }
+.check.rule label { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
+.check.rule input[name="rule_pattern"] { width: 100%; }

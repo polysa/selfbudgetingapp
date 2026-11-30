@@ -231,3 +231,73 @@ test('names from the bank cannot inject markup', async () => {
   assert.doesNotMatch(res.body, /<img src=x>/);
   assert.match(res.body, /&lt;script&gt;/);
 });
+
+test('bank direct debits are matched on the payee name, not the bill and reference numbers', () => {
+  assert.equal(
+    suggestPattern({ counterparty: '', description: 'Debit-Sepa Dd Erb Asfalistiki Limited Bill 91402910ERB Ref DNF2026112400051' }),
+    'erb asfalistiki limited',
+  );
+  assert.equal(
+    suggestPattern({ counterparty: '', description: 'Debit-Sepa Dd Erb Cyprialife Limited Bill P.N. 00273669 E Ref DNF2026110200043' }),
+    'erb cyprialife limited',
+  );
+});
+
+test('you can edit the words to match on, and one click handles every similar payment', async () => {
+  await ensureCategories(ctx.pool, hh);
+  const acct = await addAccount(hh);
+  const a = await addTx(hh, acct, { description: 'Debit-Sepa Dd Erb Asfalistiki Limited Bill 91402910ERB Ref DNF2026112400051' });
+  const b = await addTx(hh, acct, { description: 'Debit-Sepa Dd Erb Asfalistiki Limited Bill 91402910ERB Ref DNF2026102400099' });
+  const c = await addTx(hh, acct, { description: 'Debit-Sepa Dd Erb Cyprialife Limited Bill P.N. 00273669 E Ref DNF2026110200043' });
+  const ins = await categoryId(hh, 'Insurance and pension');
+  const page = await browser.get('/transactions');
+  assert.match(page.body, /name="rule_pattern" value="erb asfalistiki limited"/);
+
+  // Shorten the words so one rule covers both insurers.
+  const res = await browser.post(`/transactions/${a}/category`, { _csrf: browser.csrf(page), category_id: String(ins), make_rule: '1', rule_pattern: ' ERB ', back: '/transactions' });
+  assert.match(res.headers.location, /saved=1&others=2/);
+  assert.equal(String((await catOf(b)).category_id), String(ins));
+  assert.equal(String((await catOf(c)).category_id), String(ins));
+  assert.equal((await ctx.pool.query('SELECT pattern FROM category_rules')).rows[0].pattern, 'erb');
+
+  // Words that are not in the payment are refused, but the category is still saved.
+  const d = await addTx(hh, acct, { description: 'Card payment Lidl' });
+  const bad = await browser.post(`/transactions/${d}/category`, { _csrf: browser.csrf(page), category_id: String(ins), make_rule: '1', rule_pattern: 'completely different', back: '/transactions' });
+  assert.match(bad.headers.location, /norule=1/);
+  assert.equal(String((await catOf(d)).category_id), String(ins));
+  assert.equal((await ctx.pool.query('SELECT count(*)::int n FROM category_rules')).rows[0].n, 1);
+  assert.match((await browser.get(bad.headers.location)).body, /no rule was saved/);
+});
+
+test('the rules page previews the words, then saves a rule and fills in what is waiting', async () => {
+  await ensureCategories(ctx.pool, hh);
+  const acct = await addAccount(hh);
+  const w1 = await addTx(hh, acct, { description: 'Debit-Sepa Dd Eurolife Limited Bill 1 Ref A' });
+  const w2 = await addTx(hh, acct, { description: 'Debit-Sepa Dd Eurolife Limited Bill 2 Ref B' });
+  const done = await addTx(hh, acct, { description: 'Eurolife something else' });
+  await ctx.pool.query('UPDATE bank_transactions SET category_id = $2, categorised_by = $3 WHERE id = $1', [done, await categoryId(hh, 'Health'), 'manual']);
+  await addTx(hh, acct, { counterparty: 'Lidl', description: 'groceries' });
+
+  const preview = await browser.get('/rules?q=EUROLIFE');
+  assert.match(preview.body, /<strong>3<\/strong> payments contain “eurolife”, <strong>2<\/strong> still waiting/);
+  assert.match((await browser.get('/rules?q=ab')).body, /at least 3 letters/);
+
+  const ins = await categoryId(hh, 'Insurance and pension');
+  const res = await browser.post('/rules', { _csrf: browser.csrf(preview), pattern: 'eurolife', category_id: String(ins) });
+  assert.equal(res.headers.location, '/rules?added=2');
+  assert.equal(String((await catOf(w1)).category_id), String(ins));
+  assert.equal(String((await catOf(w2)).category_id), String(ins));
+  assert.equal(String((await catOf(done)).category_id), String(await categoryId(hh, 'Health')), 'a hand-set category is never overwritten');
+  const list = await browser.get(res.headers.location);
+  assert.match(list.body, /2 waiting payments were categorised/);
+  assert.match(list.body, /“eurolife” → <strong>Insurance and pension/);
+
+  const bad = await browser.post('/rules', { _csrf: browser.csrf(preview), pattern: 'ab', category_id: String(ins) });
+  assert.equal(bad.statusCode, 422);
+  assert.equal((await browser.post('/rules', { pattern: 'eurolife', category_id: String(ins) })).statusCode, 403, 'needs the page token');
+  const foreign = await addUser(ctx.pool, { email: 'other@example.com', household: 'Other', name: 'Other', role: 'owner' });
+  const otherHh = (await ctx.pool.query("SELECT household_id FROM users WHERE email = 'other@example.com'")).rows[0].household_id;
+  await ensureCategories(ctx.pool, otherHh);
+  const theirs = await categoryId(otherHh, 'Health');
+  assert.equal((await browser.post('/rules', { _csrf: browser.csrf(preview), pattern: 'lidl', category_id: String(theirs) })).statusCode, 422, "someone else's category is refused");
+});

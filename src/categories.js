@@ -88,6 +88,21 @@ export class CategoryError extends Error {}
 export function suggestPattern(tx) {
   const counterparty = normalisePattern(tx.counterparty ?? '');
   if (counterparty.length >= MIN_PATTERN) return counterparty;
+  const description = String(tx.description ?? '');
+  // Bank direct debits and credits ("Debit-Sepa Dd Erb Asfalistiki Limited Bill 9140... Ref DNF...") carry a
+  // payee name followed by bill and reference numbers: keep just the name.
+  const sepa = /^\s*(?:debit|credit)[-\s]*sepa\s+(?:dd|ct|sct|sdd)?\s*(.*)$/i.exec(description);
+  if (sepa) {
+    const stop = new Set(['bill', 'ref', 'p.n.', 'invoice', 'inv']);
+    const words = [];
+    for (const word of sepa[1].split(/\s+/)) {
+      if (!word || /\d/.test(word) || stop.has(word.toLowerCase())) break;
+      words.push(word);
+      if (words.length === 5) break;
+    }
+    const name = normalisePattern(words.join(' '));
+    if (name.length >= MIN_PATTERN) return name;
+  }
   // No counterparty: use the start of the description without reference numbers.
   return normalisePattern(String(tx.description ?? '').replace(/[0-9#*/\\]+/g, ' ')).slice(0, 30).trim();
 }
@@ -140,7 +155,7 @@ async function ownCategory(pool, householdId, categoryId) {
 // Sets (or, with an empty category, clears) one line's category. Returns the line, or null if it is not yours.
 // With makeRule, payments like this one are categorised the same way from now on, and the ones already
 // waiting are filled in now. Returns how many other lines that touched.
-export async function categoriseTransaction(pool, householdId, { txId, categoryId, makeRule = false, userId = null }) {
+export async function categoriseTransaction(pool, householdId, { txId, categoryId, makeRule = false, rulePattern = null, userId = null }) {
   if (!/^\d+$/.test(String(txId))) return null;
   const { rows } = await pool.query('SELECT * FROM bank_transactions WHERE id = $1 AND household_id = $2', [txId, householdId]);
   const line = rows[0];
@@ -158,9 +173,14 @@ export async function categoriseTransaction(pool, householdId, { txId, categoryI
     [txId, householdId, category.id],
   );
   let others = 0;
+  let ruleRefused = false;
   if (makeRule) {
-    const pattern = suggestPattern(line);
-    if (pattern.length >= MIN_PATTERN) {
+    // You may edit the words to match on, but they must actually appear in this payment.
+    const typed = rulePattern == null ? '' : normalisePattern(rulePattern);
+    const pattern = typed || suggestPattern(line);
+    const text = `${line.counterparty ?? ''} ${line.description ?? ''}`.toLowerCase().replace(/\s+/g, ' ');
+    if (pattern.length >= MIN_PATTERN && !text.includes(pattern)) ruleRefused = true;
+    else if (pattern.length >= MIN_PATTERN) {
       await pool.query(
         `INSERT INTO category_rules (household_id, pattern, category_id, created_by) VALUES ($1, $2, $3, $4)
          ON CONFLICT (household_id, pattern) DO UPDATE SET category_id = EXCLUDED.category_id`,
@@ -169,7 +189,7 @@ export async function categoriseTransaction(pool, householdId, { txId, categoryI
       others = await applyRules(pool, householdId);
     }
   }
-  return { line, others };
+  return { line, others, ruleRefused };
 }
 
 export async function listRules(pool, householdId) {
@@ -189,4 +209,33 @@ export async function deleteRule(pool, householdId, ruleId) {
   if (!/^\d+$/.test(String(ruleId))) return false;
   const res = await pool.query('DELETE FROM category_rules WHERE id = $1 AND household_id = $2', [ruleId, householdId]);
   return res.rowCount === 1;
+}
+
+// What a rule on these words would touch: how many payments contain them, how many of those are still waiting,
+// and a few examples, so you can check the words before saving.
+export async function previewPattern(pool, householdId, text) {
+  const pattern = normalisePattern(text);
+  if (pattern.length < MIN_PATTERN) return null;
+  const { rows } = await pool.query(
+    `SELECT booking_date, amount, currency, counterparty, description, category_id IS NULL AS waiting
+       FROM bank_transactions
+      WHERE household_id = $1 AND position($2 in lower(counterparty || ' ' || description)) > 0
+      ORDER BY booking_date DESC, id DESC`,
+    [householdId, pattern],
+  );
+  return { pattern, total: rows.length, waiting: rows.filter((r) => r.waiting).length, samples: rows.slice(0, 6) };
+}
+
+// Saves a rule typed in by hand and fills in the payments already waiting that match it. Returns how many.
+export async function addRule(pool, householdId, { pattern, categoryId, userId = null }) {
+  const words = normalisePattern(pattern);
+  if (words.length < MIN_PATTERN) throw new CategoryError(`Type at least ${MIN_PATTERN} letters to match on.`);
+  const category = await ownCategory(pool, householdId, categoryId);
+  if (!category) throw new CategoryError('Choose a category.');
+  await pool.query(
+    `INSERT INTO category_rules (household_id, pattern, category_id, created_by) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (household_id, pattern) DO UPDATE SET category_id = EXCLUDED.category_id`,
+    [householdId, words, category.id, userId],
+  );
+  return applyRules(pool, householdId);
 }
