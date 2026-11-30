@@ -117,6 +117,20 @@ export async function applyRules(pool, householdId) {
   return changed;
 }
 
+// Starts a month over: removes the category (and any transfer match) from the bank lines booked in that month.
+// Hand-entered cash lines are left alone. Returns how many lines were reset.
+export async function resetMonth(pool, householdId, month) {
+  const start = `${month}-01`;
+  const range = `household_id = $1 AND source = 'bank' AND booking_date >= $2::date AND booking_date < ($2::date + interval '1 month')`;
+  await pool.query(
+    `UPDATE bank_transactions SET transfer_id = NULL
+      WHERE household_id = $1 AND transfer_id IN (SELECT transfer_id FROM bank_transactions WHERE ${range} AND transfer_id IS NOT NULL)`,
+    [householdId, start],
+  );
+  const res = await pool.query(`UPDATE bank_transactions SET category_id = NULL, categorised_by = NULL WHERE ${range}`, [householdId, start]);
+  return res.rowCount;
+}
+
 async function ownCategory(pool, householdId, categoryId) {
   if (!/^\d+$/.test(String(categoryId))) return null;
   const { rows } = await pool.query('SELECT id FROM categories WHERE id = $1 AND household_id = $2', [categoryId, householdId]);

@@ -1,7 +1,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { addUser, Browser, signIn, startApp } from './helpers.js';
-import { ensureCategories } from '../src/categories.js';
+import { ensureCategories, resetMonth } from '../src/categories.js';
 import { currentMonth, monthSummary, parseAmount, planFor, savePlan, savePlanByName, shiftMonth } from '../src/budget.js';
 
 let ctx;
@@ -228,4 +228,26 @@ test('the transactions list can be limited to one category', async () => {
   assert.doesNotMatch(res.body, /Lidl Mart/);
   assert.match(res.body, /Category: <strong>Fuel<\/strong>/);
   assert.equal((await browser.get('/transactions?show=all&category=abc')).statusCode, 200);
+});
+
+test('resetting a month clears bank categories and transfer matches there, and nothing else', async () => {
+  const a = await addTx(hh, acct, { date: '2026-11-10', amount: -50, category: 'Groceries' });
+  const b = await addTx(hh, acct, { date: '2026-11-11', amount: -20, category: 'Fuel' });
+  const dec = await addTx(hh, acct, { date: '2026-12-02', amount: -30, category: 'Groceries' });
+  await ctx.pool.query("UPDATE bank_transactions SET transfer_id = gen_random_uuid() WHERE id = ANY($1)", [[a, b]]);
+  const page = await browser.get('/cash');
+  await browser.post('/cash', { _csrf: browser.csrf(page), amount: '5', category_id: await cat(hh, 'Fuel'), date: '2026-11-12', direction: 'out' });
+  await addUser(ctx.pool, { email: 'other@example.com', household: 'Other', name: 'Other', role: 'owner' });
+  const otherHh = (await ctx.pool.query("SELECT household_id FROM users WHERE email = 'other@example.com'")).rows[0].household_id;
+  await ensureCategories(ctx.pool, otherHh);
+  const theirs = (await ctx.pool.query("INSERT INTO accounts (household_id, name, kind, identification_hash) VALUES ($1, 'T', 'personal', 'h9') RETURNING id", [otherHh])).rows[0].id;
+  const other = await addTx(otherHh, theirs, { date: '2026-11-10', amount: -9, category: 'Groceries' });
+
+  assert.equal(await resetMonth(ctx.pool, hh, '2026-11'), 2);
+  const row = async (id) => (await ctx.pool.query('SELECT category_id, transfer_id FROM bank_transactions WHERE id = $1', [id])).rows[0];
+  assert.deepEqual(await row(a), { category_id: null, transfer_id: null });
+  assert.equal((await row(b)).category_id, null);
+  assert.notEqual((await row(dec)).category_id, null, 'other months are untouched');
+  assert.notEqual((await row(other)).category_id, null, 'other households are untouched');
+  assert.equal((await ctx.pool.query("SELECT count(*)::int n FROM bank_transactions WHERE source = 'manual' AND category_id IS NOT NULL")).rows[0].n, 1, 'hand-entered cash is kept');
 });

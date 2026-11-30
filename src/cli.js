@@ -16,7 +16,7 @@ import { hashPassword, MIN_PASSWORD_LENGTH } from './auth/password.js';
 import { destroyUserSessions } from './auth/sessions.js';
 import { audit } from './households.js';
 import { createBankClient } from './bank/factory.js';
-import { ensureCategories } from './categories.js';
+import { applyRules, ensureCategories, resetMonth } from './categories.js';
 import { savePlanByName, validMonth } from './budget.js';
 
 function parseArgs(argv) {
@@ -121,6 +121,28 @@ commands['set-budget'] = async (pool, args) => {
   if (missing.length) {
     console.log(`Not found (check the category names): ${missing.join('; ')}`);
     process.exitCode = 1;
+  }
+};
+
+// Starts a month's categorising over:
+//   reset-month --household "Antoniou" --month 2026-11 [--rules apply|keep|delete]
+// --rules apply (default) re-applies your saved rules afterwards; keep leaves them for the next sync; delete removes every rule first.
+commands['reset-month'] = async (pool, args) => {
+  const month = validMonth(args.month);
+  if (!month) throw new Error('--month must be a month like 2026-11');
+  const mode = args.rules ?? 'apply';
+  if (!['apply', 'keep', 'delete'].includes(mode)) throw new Error('--rules must be apply, keep or delete');
+  const household = await pool.query('SELECT id FROM households WHERE name = $1', [need(args.household, '--household')]);
+  if (household.rowCount !== 1) throw new Error('Household not found (or the name is not unique)');
+  const id = household.rows[0].id;
+  const reset = await resetMonth(pool, id, month);
+  console.log(`Reset ${reset} bank line${reset === 1 ? '' : 's'} in ${month} (cash entries added by hand were kept).`);
+  if (mode === 'delete') {
+    const gone = await pool.query('DELETE FROM category_rules WHERE household_id = $1', [id]);
+    console.log(`Deleted ${gone.rowCount} rule${gone.rowCount === 1 ? '' : 's'}.`);
+  } else if (mode === 'apply') {
+    const applied = await applyRules(pool, id);
+    console.log(`Re-applied rules: ${applied} line${applied === 1 ? '' : 's'} categorised.`);
   }
 };
 
