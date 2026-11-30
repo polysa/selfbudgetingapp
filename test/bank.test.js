@@ -230,7 +230,7 @@ test('a bank answer with no accounts explains how to fix it', async () => {
   };
   try {
     const res = await browser.get(`/bank/callback?code=GOOD&state=${encodeURIComponent(state)}`);
-    assert.equal(res.statusCode, 502);
+    assert.equal(res.statusCode, 422);
     assert.match(res.body, /Link your accounts in the Enable Banking portal first/);
   } finally {
     client.fetch = realFetch;

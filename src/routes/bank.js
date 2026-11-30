@@ -81,7 +81,7 @@ export function registerBankRoutes({ app, pool, config, bank, render, csrfOk }) 
       return render(reply, request, { title: 'Continue to your bank', body: bankRedirectPage({ url, bankName: picked.name }) });
     } catch (err) {
       request.log.error(err);
-      return showPage(request, reply, { error: friendly(err), code: 502 });
+      return showPage(request, reply, { error: friendly(err), code: 422 });
     }
   });
 
@@ -108,7 +108,7 @@ export function registerBankRoutes({ app, pool, config, bank, render, csrfOk }) 
     } catch (err) {
       request.log.error(err);
       if (err instanceof ConnectError && /expired|not started/.test(err.message)) return reply.redirect('/bank?notice=expired');
-      return showPage(request, reply, { error: friendly(err), code: 502 });
+      return showPage(request, reply, { error: friendly(err), code: 422 });
     }
   });
 
