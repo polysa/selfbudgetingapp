@@ -16,6 +16,8 @@ import { hashPassword, MIN_PASSWORD_LENGTH } from './auth/password.js';
 import { destroyUserSessions } from './auth/sessions.js';
 import { audit } from './households.js';
 import { createBankClient } from './bank/factory.js';
+import { ensureCategories } from './categories.js';
+import { savePlanByName, validMonth } from './budget.js';
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -102,6 +104,24 @@ const commands = {
     await audit(pool, { householdId: rows[0].household_id, userId: rows[0].id, action: '2fa_reset_cli' });
     console.log('Two-factor removed. The user sets it up again at next login.');
   },
+};
+
+// Sets planned monthly amounts by category name, from a month onward:
+//   set-budget --household "Antoniou" --from 2026-12 "Kia loan=300" "Salary=3514.69"
+commands['set-budget'] = async (pool, args) => {
+  const month = validMonth(args.from);
+  if (!month) throw new Error('--from must be a month like 2026-12');
+  const pairs = args._.slice(1);
+  if (pairs.length === 0) throw new Error('Give at least one "Category name=amount"');
+  const household = await pool.query('SELECT id FROM households WHERE name = $1', [need(args.household, '--household')]);
+  if (household.rowCount !== 1) throw new Error('Household not found (or the name is not unique)');
+  await ensureCategories(pool, household.rows[0].id);
+  const { changed, missing } = await savePlanByName(pool, household.rows[0].id, month, pairs);
+  console.log(`Saved ${changed} amount${changed === 1 ? '' : 's'} from ${month}.`);
+  if (missing.length) {
+    console.log(`Not found (check the category names): ${missing.join('; ')}`);
+    process.exitCode = 1;
+  }
 };
 
 commands['bank-check'] = async () => {

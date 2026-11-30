@@ -28,13 +28,15 @@ const query = (filters, extra = {}) => {
   return s ? `?${s}` : '';
 };
 
-export function transactionsPage({ csrf, rows, categories, accounts, months, filters, todoCount, transferHint = 0, saved, others, page, hasMore, back }) {
+export function transactionsPage({ csrf, rows, categories, accounts, months, filters, categoryName = null, todoCount, transferHint = 0, saved, others, page, hasMore, back }) {
   const groups = groupOf(categories);
   return html`<h1 id="top">Transactions</h1>
 ${saved ? html`<p class="ok" role="status">Saved.${others > 0 ? ` ${others} similar ${others === 1 ? 'payment was' : 'payments were'} categorised too.` : ''}</p>` : ''}
 ${transferHint > 0 ? html`<p class="card"><a href="/transfers">${transferHint} possible ${transferHint === 1 ? 'transfer' : 'transfers'} between your own accounts to match</a></p>` : ''}
 <p class="muted">${todoCount === 0 ? 'Everything is categorised.' : `${todoCount} waiting for a category.`}</p>
+${categoryName ? html`<p class="card">Category: <strong>${categoryName}</strong> · <a href="/transactions${query({ ...filters, category: '' })}">show all categories</a></p>` : ''}
 <form method="get" action="/transactions" class="filters">
+  ${filters.category ? html`<input type="hidden" name="category" value="${filters.category}">` : ''}
   <label>Show
     <select name="show">
       <option value="todo" ${filters.show === 'todo' ? 'selected' : ''}>Waiting for a category</option>

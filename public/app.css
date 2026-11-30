@@ -93,3 +93,23 @@ a.button.secondary { background: #fff; color: var(--brand); border: 1px solid va
 .pair { display: grid; gap: 10px; margin-top: 8px; }
 @media (min-width: 700px) { .pair { grid-template-columns: 1fr 1fr; } }
 .leg { border-left: 3px solid var(--line); padding-left: 10px; }
+
+.monthnav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.monthnav h1 { font-size: 1.25rem; margin: 0; text-align: center; flex: 1; }
+.monthnav a.button { padding: 0.5rem 0.8rem; white-space: nowrap; }
+.totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+.totals div { display: flex; flex-direction: column; }
+.totals strong { font-size: 1.15rem; }
+.warn { background: #fff7e0; border-color: #ecd9a0; }
+.brow { padding: 8px 0; border-top: 1px solid var(--line); }
+.brow:first-child { border-top: 0; }
+.brow-top { display: flex; justify-content: space-between; gap: 12px; }
+.brow-top a { color: var(--text); text-decoration: none; font-weight: 600; }
+.brow-note { font-size: 0.8rem; }
+.gtotal { float: right; font-size: 0.9rem; font-weight: 400; }
+h3 { margin: 0 0 4px; font-size: 1rem; }
+progress { width: 100%; height: 10px; accent-color: var(--brand); }
+progress.over { accent-color: var(--bad); }
+.over-text { color: var(--bad); font-weight: 600; }
+.planrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+.planrow input { width: 8.5rem; text-align: right; }

@@ -20,6 +20,7 @@ import { codePage, homePage, loginPage, notFoundPage, privacyPage, setupPage, te
 import { registerBankRoutes } from './routes/bank.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
 import { registerTransferRoutes } from './routes/transfers.js';
+import { registerBudgetRoutes } from './routes/budget.js';
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MAX_FAILURES = 5;
@@ -323,6 +324,7 @@ export async function buildApp({ config, pool, logger = false, bankClient = null
   registerBankRoutes({ app, pool, config, bank: bankClient, render, csrfOk });
   registerTransactionRoutes({ app, pool, render, csrfOk });
   registerTransferRoutes({ app, pool, render, csrfOk });
+  registerBudgetRoutes({ app, pool, render, csrfOk });
 
   app.setNotFoundHandler((request, reply) => render(reply, request, { title: 'Not found', code: 404, body: notFoundPage() }));
 

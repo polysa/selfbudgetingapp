@@ -35,6 +35,7 @@ export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
       show: q.show === 'all' ? 'all' : 'todo',
       month: /^\d{4}-\d{2}$/.test(q.month ?? '') ? q.month : '',
       account: UUID.test(q.account ?? '') ? q.account : '',
+      category: /^\d{1,12}$/.test(q.category ?? '') ? q.category : '',
     };
     const pageNo = Math.min(Math.max(Number.parseInt(q.page, 10) || 1, 1), 1000);
 
@@ -49,6 +50,10 @@ export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
     if (filters.account) {
       params.push(filters.account);
       where.push(`t.account_id = $${params.length}`);
+    }
+    if (filters.category) {
+      params.push(filters.category);
+      where.push(`t.category_id = $${params.length}`);
     }
     params.push(PAGE_SIZE + 1, (pageNo - 1) * PAGE_SIZE);
     const { rows } = await pool.query(
@@ -79,6 +84,9 @@ export function registerTransactionRoutes({ app, pool, render, csrfOk }) {
         accounts,
         months,
         filters,
+        categoryName: filters.category
+          ? (await pool.query('SELECT name FROM categories WHERE id = $1 AND household_id = $2', [filters.category, s.household_id])).rows[0]?.name ?? null
+          : null,
         todoCount: todo,
         transferHint: await countObviousTransfers(pool, s.household_id),
         saved: q.saved === '1',

@@ -22,6 +22,8 @@ export function page({ title, appName, user, csrf, body }) {
     <a class="brand" href="/">${appName}</a>
     ${user
       ? html`<nav class="nav">
+          <a href="/budget">Budget</a>
+          <a href="/cash">Add</a>
           <a href="/transactions">Transactions</a>
           <a href="/transfers">Transfers</a>
           <a href="/categories">Categories</a>
