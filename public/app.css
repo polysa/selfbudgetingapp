@@ -86,3 +86,6 @@ a.button {
 .check input { margin-top: 3px; }
 .tx-by { margin: 6px 0 0; font-size: 0.8rem; }
 a.button.secondary { background: #fff; color: var(--brand); border: 1px solid var(--brand); }
+
+.topbar { flex-wrap: wrap; gap: 4px 16px; }
+.nav { flex-wrap: wrap; gap: 4px 14px; }
