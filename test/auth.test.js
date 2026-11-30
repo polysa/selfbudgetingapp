@@ -219,6 +219,10 @@ test('login attempts are rate limited per IP', async () => {
 test('health check, static files and the service worker are served', async () => {
   const b = newBrowser();
   assert.equal((await b.get('/healthz')).json().status, 'ok');
+  const privacy = await b.get('/privacy');
+  assert.equal(privacy.statusCode, 200);
+  assert.match(privacy.body, /Privacy notice/);
+  assert.equal((await b.get('/terms')).statusCode, 200);
   const manifest = await b.get('/static/manifest.webmanifest');
   assert.equal(manifest.statusCode, 200);
   assert.equal(JSON.parse(manifest.body).display, 'standalone');

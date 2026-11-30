@@ -24,6 +24,7 @@ export function loadConfig(env = process.env) {
     loginRateMax: Number(env.LOGIN_RATE_MAX ?? 10),
 
     // Public https address people use to reach the app (needed for the bank redirect).
+    contactEmail: (env.CONTACT_EMAIL ?? '').trim(),
     publicUrl: (env.PUBLIC_URL ?? '').replace(/\/+$/, ''),
     // Bank sync is switched on only when the Enable Banking application is configured.
     enableBanking:

@@ -16,7 +16,7 @@ import { createSession, destroySession, findSession } from './auth/sessions.js';
 import { generateSecret, otpauthUri, verifyCode } from './auth/totp.js';
 import { audit, listMembers } from './households.js';
 import { page } from './views/layout.js';
-import { codePage, homePage, loginPage, notFoundPage, setupPage } from './views/pages.js';
+import { codePage, homePage, loginPage, notFoundPage, privacyPage, setupPage, termsPage } from './views/pages.js';
 import { registerBankRoutes } from './routes/bank.js';
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -146,6 +146,13 @@ export async function buildApp({ config, pool, logger = false, bankClient = null
     await pool.query('SELECT 1');
     return reply.type('application/json').send({ status: 'ok' });
   });
+
+  app.get('/privacy', async (request, reply) =>
+    render(reply, request, { title: 'Privacy notice', body: privacyPage({ appName: config.appName, contactEmail: config.contactEmail }) }),
+  );
+  app.get('/terms', async (request, reply) =>
+    render(reply, request, { title: 'Terms of use', body: termsPage({ appName: config.appName, contactEmail: config.contactEmail }) }),
+  );
 
   app.get('/sw.js', async (request, reply) => {
     const body = await readFile(path.join(publicDir, 'sw.js'));

@@ -49,3 +49,36 @@ export function homePage({ user, members }) {
 export function notFoundPage() {
   return html`<h1>Not found</h1><p><a href="/">Back to start</a></p>`;
 }
+
+const contactLine = (email) =>
+  email ? html`<p>Contact for data protection questions: <a href="mailto:${email}">${email}</a>.</p>` : '';
+
+export function privacyPage({ appName, contactEmail }) {
+  return html`<h1>Privacy notice</h1>
+<p>${appName} is a private household budgeting tool run by one family for its own use. It is not offered to the public and has no public sign-up.</p>
+<h2>What it processes</h2>
+<ul>
+  <li>Account details of the household members who use it (name, email, a hashed password, two-factor settings).</li>
+  <li>Budget entries typed in by the household.</li>
+  <li>With the account holder's consent, read-only bank account information (account names, balances and transactions) obtained through the Enable Banking open banking service.</li>
+</ul>
+<h2>Why and how</h2>
+<p>The data is used only to track the household's own spending and plan its budget. It is stored on a server controlled by the household, encrypted in transit and backed up in encrypted form. It is not sold, shared with third parties or used for advertising. The app can only read account information: it cannot make payments or change anything at the bank.</p>
+<h2>Bank access and your rights</h2>
+<p>Bank access is granted by the account holder and can be withdrawn at any time, from the app (Bank page, Disconnect) or at the bank. Access expires automatically at the end of the consent period unless it is renewed. Household members can ask to see, correct or delete their data.</p>
+${contactLine(contactEmail)}
+<p><a href="/terms">Terms of use</a></p>`;
+}
+
+export function termsPage({ appName, contactEmail }) {
+  return html`<h1>Terms of use</h1>
+<p>${appName} is a private household budgeting tool. Only people invited by the household owner may use it, and only for managing that household's own finances.</p>
+<ul>
+  <li>Accounts are created by the owner. Keep your password and two-factor device to yourself.</li>
+  <li>Bank connections are read-only and are made only with the account holder's consent.</li>
+  <li>The tool is provided as it is, without warranty. Figures come from the bank and from entries made by the household and should be checked against the bank's own statements.</li>
+  <li>Access may be withdrawn at any time by the owner.</li>
+</ul>
+${contactLine(contactEmail)}
+<p><a href="/privacy">Privacy notice</a></p>`;
+}
