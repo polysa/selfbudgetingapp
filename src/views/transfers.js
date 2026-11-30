@@ -20,14 +20,18 @@ const leg = (date, account, counterparty, description) => html`<div class="leg">
   ${counterparty && description ? html`<div class="muted tx-desc">${description}</div>` : ''}
 </div>`;
 
-export function transfersPage({ csrf, pairs, matched, categories, defaultCategoryId, days, notice, error }) {
+export function transfersPage({ csrf, pairs, matched, categories, defaultCategoryId, days, month, notice, error }) {
   const groups = groupOf(categories);
   const obvious = pairs.filter((p) => p.unique).length;
   return html`<h1>Transfers between your accounts</h1>
 ${notice ? html`<p class="ok" role="status">${notice}</p>` : ''}
 ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
-<p class="muted">Money you move between your own accounts shows up twice: once going out, once coming in. Match the two sides so it is not counted as spending or income. For money that goes into savings, choose Savings and ETF: the outgoing side then counts as saved.</p>
+<p class="muted">Money you move between your own accounts shows up twice: once going out, once coming in. Only payments you have already put in <strong>Between own accounts</strong> (or another money-move category) are listed here, so categorise both sides on <a href="/transactions">Transactions</a> first. An outgoing payment you put in an expense category such as Savings and ETF is also listed when its incoming side is marked as a transfer.</p>
 <form method="get" action="/transfers" class="filters">
+  <label>Month
+    <input type="month" name="month" value="${month}">
+  </label>
+  <a class="button secondary" href="/transfers?month=all&days=${days}">All months</a>
   <label>Look for matches within
     <select name="days">${WINDOWS.map((d) => html`<option value="${d}" ${days === d ? 'selected' : ''}>${d} days</option>`)}</select>
   </label>
@@ -36,18 +40,20 @@ ${error ? html`<p class="error" role="alert">${error}</p>` : ''}
 ${obvious > 0
   ? html`<form method="post" action="/transfers/match-all" class="card">
   <input type="hidden" name="_csrf" value="${csrf}">
+  <input type="hidden" name="month" value="${month || 'all'}">
   <p><strong>${obvious}</strong> ${obvious === 1 ? 'pair has' : 'pairs have'} exactly one possible match each.</p>
   <button type="submit">Match ${obvious === 1 ? 'it' : `all ${obvious}`} as moves between accounts</button>
 </form>`
   : ''}
 <h2>Possible matches</h2>
-${pairs.length === 0 ? html`<section class="card"><p>No unmatched pairs found.</p></section>` : ''}
+${pairs.length === 0 ? html`<section class="card"><p>No marked pairs found${month ? ` for ${month}` : ''}. Put both sides of a move in Between own accounts on the Transactions page, then come back.</p></section>` : ''}
 ${pairs.map(
   (p) => html`<form method="post" action="/transfers/match" class="card tx">
   <input type="hidden" name="_csrf" value="${csrf}">
   <input type="hidden" name="out_id" value="${p.o_id}">
   <input type="hidden" name="in_id" value="${p.i_id}">
   <input type="hidden" name="days" value="${days}">
+  <input type="hidden" name="month" value="${month || 'all'}">
   <div class="tx-top"><strong>${money(-p.out_amount, p.currency)}</strong><span class="muted">${p.days_apart === 0 ? 'same day' : `${p.days_apart} ${p.days_apart === 1 ? 'day' : 'days'} apart`}</span></div>
   <div class="pair">
     ${leg(p.o_date, `out of ${p.o_account}`, p.o_counterparty, p.o_description)}

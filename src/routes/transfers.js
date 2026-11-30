@@ -1,4 +1,5 @@
 import { ensureCategories, listCategories } from '../categories.js';
+import { currentMonth, validMonth } from '../budget.js';
 import { audit } from '../households.js';
 import {
   DEFAULT_WINDOW_DAYS,
@@ -17,7 +18,7 @@ const NOTICES = {
   unmatched: 'Unmatched. Both payments are waiting for a category again.',
 };
 
-export function registerTransferRoutes({ app, pool, render, csrfOk }) {
+export function registerTransferRoutes({ app, pool, render, csrfOk, now = () => new Date() }) {
   const forbidden = (reply) => reply.code(403).type('text/plain').send('Forbidden');
   const signedIn = (request, reply) => {
     const s = request.sess;
@@ -25,11 +26,14 @@ export function registerTransferRoutes({ app, pool, render, csrfOk }) {
     if (s.pending_2fa) return void reply.redirect(s.totp_enabled ? '/2fa' : '/2fa/setup');
     return s;
   };
+  // '' means every month; no month given means the current one.
+  const monthOf = (value) => (value === 'all' ? '' : validMonth(value) ?? currentMonth(now()));
   const windowOf = (value) => (WINDOWS.includes(Number(value)) ? Number(value) : DEFAULT_WINDOW_DAYS);
 
   async function show(request, reply, s, { notice = null, error = null, code = 200 } = {}) {
     await ensureCategories(pool, s.household_id);
     const days = windowOf(request.query?.days ?? request.body?.days);
+    const month = monthOf(request.query?.month ?? request.body?.month);
     const categories = await listCategories(pool, s.household_id);
     const defaultCategory = categories.find((c) => c.name === 'Between own accounts') ?? categories.find((c) => c.kind === 'transfer');
     return render(reply, request, {
@@ -37,11 +41,12 @@ export function registerTransferRoutes({ app, pool, render, csrfOk }) {
       code,
       body: transfersPage({
         csrf: s.csrf_token,
-        pairs: await suggestTransfers(pool, s.household_id, { days }),
-        matched: await listMatchedTransfers(pool, s.household_id),
+        pairs: await suggestTransfers(pool, s.household_id, { days, month: month || null }),
+        matched: await listMatchedTransfers(pool, s.household_id, 30, { month: month || null }),
         categories,
         defaultCategoryId: defaultCategory?.id,
         days,
+        month,
         notice,
         error,
       }),
@@ -72,16 +77,17 @@ export function registerTransferRoutes({ app, pool, render, csrfOk }) {
       return show(request, reply, s, { error: err.message, code: 422 });
     }
     await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'transfer_matched', ip: request.ip });
-    return reply.redirect(`/transfers?notice=matched&days=${windowOf(request.body?.days)}`);
+    return reply.redirect(`/transfers?notice=matched&days=${windowOf(request.body?.days)}&month=${monthOf(request.body?.month) || 'all'}`);
   });
 
   app.post('/transfers/match-all', async (request, reply) => {
     const s = signedIn(request, reply);
     if (!s) return;
     if (!csrfOk(request)) return forbidden(reply);
-    const n = await matchObviousTransfers(pool, s.household_id);
+    const month = monthOf(request.body?.month);
+    const n = await matchObviousTransfers(pool, s.household_id, { month: month || null });
     await audit(pool, { householdId: s.household_id, userId: s.user_id, action: 'transfers_matched_all', detail: `n=${n}`, ip: request.ip });
-    return reply.redirect(`/transfers?notice=all&n=${n}`);
+    return reply.redirect(`/transfers?notice=all&n=${n}&month=${month || 'all'}`);
   });
 
   app.post('/transfers/:id/unmatch', async (request, reply) => {

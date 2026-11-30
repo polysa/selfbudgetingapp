@@ -22,12 +22,13 @@ async function addAccount(householdId, name) {
 }
 
 let seq = 0;
-async function addTx(householdId, accountId, { date = '2026-11-20', amount, counterparty = '', description = '' }) {
+async function addTx(householdId, accountId, { date = '2026-11-20', amount, counterparty = '', description = '', mark = true }) {
   seq += 1;
+  const marked = mark ? (await ctx.pool.query("SELECT id FROM categories WHERE household_id = $1 AND name = 'Between own accounts'", [householdId])).rows[0].id : null;
   const { rows } = await ctx.pool.query(
-    `INSERT INTO bank_transactions (household_id, account_id, external_id, booking_date, amount, currency, description, counterparty, raw)
-     VALUES ($1, $2, $3, $4, $5, 'EUR', $6, $7, '{}') RETURNING id`,
-    [householdId, accountId, `ext-${seq}`, date, amount, description, counterparty],
+    `INSERT INTO bank_transactions (household_id, account_id, external_id, booking_date, amount, currency, description, counterparty, raw, category_id, categorised_by)
+     VALUES ($1, $2, $3, $4, $5, 'EUR', $6, $7, '{}', $8, $9) RETURNING id`,
+    [householdId, accountId, `ext-${seq}`, date, amount, description, counterparty, marked, marked ? 'manual' : null],
   );
   return rows[0].id;
 }
@@ -55,9 +56,9 @@ test('signed-out visitors are sent to the login page', async () => {
 test('the two sides of a move are found, and one click matches every obvious pair', async () => {
   const out = await addTx(hh, current, { date: '2026-11-20', amount: -100, description: 'TRANSFER TO REVOLUT' });
   const incoming = await addTx(hh, revolut, { date: '2026-11-21', amount: 100, description: 'Top-up' });
-  const unrelated = await addTx(hh, current, { amount: -23.4, counterparty: 'Lidl' });
+  const unrelated = await addTx(hh, current, { amount: -23.4, counterparty: 'Lidl', mark: false });
 
-  const page = await browser.get('/transfers');
+  const page = await browser.get('/transfers?month=2026-11');
   assert.equal(page.statusCode, 200);
   assert.match(page.body, /TRANSFER TO REVOLUT/);
   assert.match(page.body, /out of Bank of Cyprus/);
@@ -67,8 +68,8 @@ test('the two sides of a move are found, and one click matches every obvious pai
   const txPage = await browser.get('/transactions');
   assert.match(txPage.body, /1 possible transfer between your own accounts to match/);
 
-  const res = await browser.post('/transfers/match-all', { _csrf: browser.csrf(page) });
-  assert.equal(res.headers.location, '/transfers?notice=all&n=1');
+  const res = await browser.post('/transfers/match-all', { _csrf: browser.csrf(page), month: '2026-11' });
+  assert.equal(res.headers.location, '/transfers?notice=all&n=1&month=2026-11');
   const a = await row(out);
   const b = await row(incoming);
   const moves = await categoryId(hh, 'Between own accounts');
@@ -87,7 +88,7 @@ test('savings: the outgoing side counts as saved and the incoming side is a plai
   const out = await addTx(hh, current, { amount: -100, description: 'Rev fund' });
   const incoming = await addTx(hh, revolut, { amount: 100 });
   const savings = await categoryId(hh, 'Savings and ETF');
-  const page = await browser.get('/transfers');
+  const page = await browser.get('/transfers?month=2026-11');
   const res = await browser.post('/transfers/match', { _csrf: browser.csrf(page), out_id: out, in_id: incoming, category_id: savings });
   assert.match(res.headers.location, /^\/transfers\?notice=matched/);
   assert.equal(String((await row(out)).category_id), String(savings));
@@ -102,10 +103,10 @@ test('when a line has several possible partners nothing is matched automatically
   assert.equal(pairs.length, 2);
   assert.ok(pairs.every((p) => !p.unique));
 
-  const page = await browser.get('/transfers');
+  const page = await browser.get('/transfers?month=2026-11');
   assert.doesNotMatch(page.body, /exactly one possible match/);
   assert.match(page.body, /More than one payment could match/);
-  assert.equal((await browser.post('/transfers/match-all', { _csrf: browser.csrf(page) })).headers.location, '/transfers?notice=all&n=0');
+  assert.equal((await browser.post('/transfers/match-all', { _csrf: browser.csrf(page), month: '2026-11' })).headers.location, '/transfers?notice=all&n=0&month=2026-11');
   assert.equal((await row(out1)).transfer_id, null);
 
   await browser.post('/transfers/match', { _csrf: browser.csrf(page), out_id: out2, in_id: incoming });
@@ -122,7 +123,7 @@ test('only equal amounts in opposite directions across different accounts, withi
   assert.equal((await suggestTransfers(ctx.pool, hh)).length, 0);
   assert.equal((await suggestTransfers(ctx.pool, hh, { days: 4 })).length, 0);
   assert.equal((await suggestTransfers(ctx.pool, hh, { days: 10 })).length, 1, 'a wider window finds the slow one');
-  const wide = await browser.get('/transfers?days=10');
+  const wide = await browser.get('/transfers?days=10&month=2026-11');
   assert.match(wide.body, /7 days apart/);
 });
 
@@ -135,7 +136,7 @@ test('invalid pairs are refused with a message', async () => {
   await assert.rejects(matchTransfer(ctx.pool, hh, { outId: o1, inId: o1 }), TransferError);
   await assert.rejects(matchTransfer(ctx.pool, hh, { outId: 'abc', inId: i1 }), TransferError);
 
-  const page = await browser.get('/transfers');
+  const page = await browser.get('/transfers?month=2026-11');
   const res = await browser.post('/transfers/match', { _csrf: browser.csrf(page), out_id: o1, in_id: o2 });
   assert.equal(res.statusCode, 422);
   assert.match(res.body, /one payment out and one in/);
@@ -144,6 +145,7 @@ test('invalid pairs are refused with a message', async () => {
 test("another household's payments are never matched or shown", async () => {
   await addUser(ctx.pool, { email: 'other@example.com', household: 'Other', name: 'Other', role: 'owner' });
   const otherHh = (await ctx.pool.query("SELECT household_id FROM users WHERE email = 'other@example.com'")).rows[0].household_id;
+  await ensureCategories(ctx.pool, otherHh);
   const oa = await addAccount(otherHh, 'Theirs A');
   const ob = await addAccount(otherHh, 'Theirs B');
   const theirOut = await addTx(otherHh, oa, { amount: -70, counterparty: 'Secret' });
@@ -151,13 +153,13 @@ test("another household's payments are never matched or shown", async () => {
   const mineOut = await addTx(hh, current, { amount: -70 });
   const mineIn = await addTx(hh, revolut, { amount: 70 });
 
-  const page = await browser.get('/transfers');
+  const page = await browser.get('/transfers?month=2026-11');
   assert.doesNotMatch(page.body, /Secret/);
   assert.equal((await browser.post('/transfers/match', { _csrf: browser.csrf(page), out_id: theirOut, in_id: theirIn })).statusCode, 422);
   assert.equal((await browser.post('/transfers/match', { _csrf: browser.csrf(page), out_id: mineOut, in_id: theirIn })).statusCode, 422);
   assert.equal((await row(theirOut)).transfer_id, null);
   assert.equal((await row(mineOut)).transfer_id, null);
-  await browser.post('/transfers/match-all', { _csrf: browser.csrf(page) });
+  await browser.post('/transfers/match-all', { _csrf: browser.csrf(page), month: '2026-11' });
   assert.ok((await row(mineIn)).transfer_id);
   assert.equal((await row(theirOut)).transfer_id, null, 'match-all stays inside this household');
 });
@@ -165,9 +167,9 @@ test("another household's payments are never matched or shown", async () => {
 test('unmatching sends both lines back to waiting, and only for your own household', async () => {
   const out = await addTx(hh, current, { amount: -100 });
   const incoming = await addTx(hh, revolut, { amount: 100 });
-  const page = await browser.get('/transfers');
-  await browser.post('/transfers/match-all', { _csrf: browser.csrf(page) });
-  const matchedPage = await browser.get('/transfers');
+  const page = await browser.get('/transfers?month=2026-11');
+  await browser.post('/transfers/match-all', { _csrf: browser.csrf(page), month: '2026-11' });
+  const matchedPage = await browser.get('/transfers?month=2026-11');
   assert.match(matchedPage.body, /Bank of Cyprus → Revolut/);
   const transferId = (await row(out)).transfer_id;
 
@@ -194,10 +196,39 @@ test('lines you already categorised keep an expense category such as savings whe
   const savings = await categoryId(hh, 'Savings and ETF');
   await ctx.pool.query("UPDATE bank_transactions SET category_id = $2, categorised_by = 'manual' WHERE id = $1", [out, savings]);
 
-  const page = await browser.get('/transfers');
+  const page = await browser.get('/transfers?month=2026-11');
   assert.match(page.body, /currently in: Savings and ETF/);
   assert.match(page.body, new RegExp(`<option value="${savings}" selected>`));
-  await browser.post('/transfers/match-all', { _csrf: browser.csrf(page) });
+  await browser.post('/transfers/match-all', { _csrf: browser.csrf(page), month: '2026-11' });
   assert.equal(String((await row(out)).category_id), String(savings), 'savings is kept on the outgoing side');
   assert.equal(String((await row(incoming)).category_id), String(await categoryId(hh, 'Between own accounts')));
+});
+
+test('only payments marked as a transfer are listed, and the list can be limited to a month', async () => {
+  const unmarkedOut = await addTx(hh, current, { date: '2026-11-20', amount: -70, mark: false });
+  await addTx(hh, revolut, { date: '2026-11-20', amount: 70 });
+  assert.equal((await suggestTransfers(ctx.pool, hh)).length, 0, 'an unmarked outgoing line is not offered');
+  await ctx.pool.query("UPDATE bank_transactions SET category_id = $2 WHERE id = $1", [unmarkedOut, await categoryId(hh, 'Groceries')]);
+  assert.equal((await suggestTransfers(ctx.pool, hh)).length, 1, 'an expense on the outgoing side is fine when the incoming side is a transfer');
+  await ctx.pool.query("UPDATE bank_transactions SET category_id = NULL WHERE amount = 70");
+  assert.equal((await suggestTransfers(ctx.pool, hh)).length, 0, 'an unmarked incoming line is not offered');
+
+  await addTx(hh, current, { date: '2026-10-05', amount: -40, description: 'October move' });
+  await addTx(hh, revolut, { date: '2026-10-05', amount: 40 });
+  await addTx(hh, current, { date: '2026-11-05', amount: -60, description: 'November move' });
+  await addTx(hh, revolut, { date: '2026-11-05', amount: 60 });
+  assert.equal((await suggestTransfers(ctx.pool, hh)).length, 2);
+  assert.equal((await suggestTransfers(ctx.pool, hh, { month: '2026-11' })).length, 1);
+  const nov = await browser.get('/transfers?month=2026-11');
+  assert.match(nov.body, /November move/);
+  assert.doesNotMatch(nov.body, /October move/);
+  const all = await browser.get('/transfers?month=all');
+  assert.match(all.body, /October move/);
+  assert.match(all.body, /November move/);
+
+  const page = await browser.get('/transfers?month=2026-11');
+  const res = await browser.post('/transfers/match-all', { _csrf: browser.csrf(page), month: '2026-11' });
+  assert.equal(res.headers.location, '/transfers?notice=all&n=1&month=2026-11');
+  assert.equal((await suggestTransfers(ctx.pool, hh)).length, 1, 'October is still waiting');
+  assert.doesNotMatch((await browser.get('/transfers?month=2026-10')).body, /November move/);
 });

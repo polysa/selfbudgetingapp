@@ -18,7 +18,11 @@ const LEG_COLUMNS = (p) => `${p}.id AS ${p}_id, ${p}.booking_date AS ${p}_date, 
 // Every pair of lines that could be the two sides of one transfer: same amount, opposite direction,
 // different accounts, a few days apart, and neither already matched. `unique` is true when neither
 // line has any other possible partner, which is what makes a pair safe to confirm in one go.
-export async function suggestTransfers(pool, householdId, { days = DEFAULT_WINDOW_DAYS } = {}) {
+//
+// Only payments you have already put in a "money move" category such as Between own accounts are considered:
+// the incoming line must be in one, and the outgoing line in one too, or in an expense category such as savings.
+// `month` ('YYYY-MM') limits the list to pairs where either side was booked in that month.
+export async function suggestTransfers(pool, householdId, { days = DEFAULT_WINDOW_DAYS, month = null } = {}) {
   const window = WINDOWS.includes(Number(days)) ? Number(days) : DEFAULT_WINDOW_DAYS;
   const { rows } = await pool.query(
     `SELECT ${LEG_COLUMNS('o')}, ${LEG_COLUMNS('i')}, o.amount AS out_amount, o.currency,
@@ -27,9 +31,13 @@ export async function suggestTransfers(pool, householdId, { days = DEFAULT_WINDO
        JOIN bank_transactions i
          ON i.household_id = o.household_id AND i.currency = o.currency AND i.amount = -o.amount
         AND i.account_id <> o.account_id AND abs(i.booking_date - o.booking_date) <= $2
+       JOIN categories ic ON ic.id = i.category_id AND ic.household_id = i.household_id AND ic.kind = 'transfer'
+       JOIN categories oc ON oc.id = o.category_id AND oc.household_id = o.household_id AND oc.kind IN ('transfer', 'expense')
       WHERE o.household_id = $1 AND o.amount < 0 AND o.transfer_id IS NULL AND i.transfer_id IS NULL
+        AND ($3::date IS NULL OR (o.booking_date >= $3::date AND o.booking_date < $3::date + interval '1 month')
+                              OR (i.booking_date >= $3::date AND i.booking_date < $3::date + interval '1 month'))
       ORDER BY o.booking_date DESC, o.id DESC, days_apart, i.id`,
-    [householdId, window],
+    [householdId, window, month ? `${month}-01` : null],
   );
   const perOut = new Map();
   const perIn = new Map();
@@ -88,9 +96,9 @@ export async function matchTransfer(pool, householdId, { outId, inId, categoryId
 }
 
 // Confirms every pair that has no other possible partner. Returns how many were matched.
-export async function matchObviousTransfers(pool, householdId) {
+export async function matchObviousTransfers(pool, householdId, { month = null } = {}) {
   let matched = 0;
-  for (const pair of (await suggestTransfers(pool, householdId)).filter((p) => p.unique)) {
+  for (const pair of (await suggestTransfers(pool, householdId, { month })).filter((p) => p.unique)) {
     try {
       // Keep what you already chose for the outgoing side when it was an expense such as savings.
       const keep = pair.o_category_kind === 'expense' ? pair.o_category_id : null;
@@ -114,7 +122,7 @@ export async function unmatchTransfer(pool, householdId, transferId) {
 }
 
 // The most recent matched transfers, one row each.
-export async function listMatchedTransfers(pool, householdId, limit = 30) {
+export async function listMatchedTransfers(pool, householdId, limit = 30, { month = null } = {}) {
   const { rows } = await pool.query(
     `SELECT o.transfer_id, o.booking_date AS out_date, i.booking_date AS in_date, -o.amount AS amount, o.currency,
             (SELECT name FROM accounts WHERE id = o.account_id) AS out_account,
@@ -123,9 +131,11 @@ export async function listMatchedTransfers(pool, householdId, limit = 30) {
        FROM bank_transactions o
        JOIN bank_transactions i ON i.household_id = o.household_id AND i.transfer_id = o.transfer_id AND i.amount > 0
       WHERE o.household_id = $1 AND o.amount < 0 AND o.transfer_id IS NOT NULL
+        AND ($3::date IS NULL OR (o.booking_date >= $3::date AND o.booking_date < $3::date + interval '1 month')
+                              OR (i.booking_date >= $3::date AND i.booking_date < $3::date + interval '1 month'))
       ORDER BY o.booking_date DESC, o.id DESC
       LIMIT $2`,
-    [householdId, limit],
+    [householdId, limit, month ? `${month}-01` : null],
   );
   return rows;
 }
